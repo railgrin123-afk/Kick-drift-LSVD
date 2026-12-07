@@ -1,0 +1,143 @@
+"""
+Analysis 6B: does a low-stretch past make a parcel come back to S <= 2?
+(reentry_by_lean_collect.py, reentry_by_lean_plot.py, reentry_history_ratios.py)
+
+Tracers every 4 px; lean theta and place (8 x 8 blocks of x mod R and y mod P).
+Parcels above S = 2 at cycle N (N = a6b_first..a6b_last); outcome: S <= 2 at N + 1.
+  A  chance of S <= 2 next cycle against S now (2 < S <= 5), "just left" (S <= 2
+     one cycle ago) against "out for 3 or more cycles";
+  B  lean of the parcels with 2 < S <= 2.5, by group;
+  C  chance of coming back against lean (2 < S <= 2.5);
+  D  ratio of comeback chances, history group / the rest, within groups that look
+     the same now: none, same S, same S + lean, same S + lean + place
+     (Mantel-Haenszel weights, as reentry_history_ratios.py), for
+       (i)   just left vs out >= 3 cycles,
+       (ii)  many cycles at S <= 2 so far (above the median of parcels out now) vs not,
+       (iii) came back at least once before vs never.
+No random draws.
+"""
+import numpy as np
+from . import stats as st
+
+NAME = '6b'
+RB_A = np.array([2, 2.1, 2.2, 2.3, 2.4, 2.5, 2.65, 2.8, 3, 3.5, 4, 5])
+TB = np.arange(-90, 91, 15)
+RB_D = np.array([2, 2.1, 2.2, 2.3, 2.4, 2.5, 2.65, 2.8, 3, 3.5, 4, 5, 7, 10, 20, 100, np.inf])
+CONTROLS = ('none', 'same S', 'same S + lean', 'same S + lean + place')
+GROUPS = ('(i) just left vs out >= 3 cycles', '(ii) many cycles at S <= 2 vs few',
+          '(iii) came back before vs never')
+
+
+def requirements(cfg):
+    return dict(modes=cfg.modes, seeds=cfg.seeds, cycles=cfg.a6b_last + 1, tracers=True, theta=True, place=True)
+
+
+def _parts(strata, g, y):
+    m = strata.max() + 1
+    n1 = np.bincount(strata[g], minlength=m)
+    n0 = np.bincount(strata[~g], minlength=m)
+    a = np.bincount(strata[g], weights=y[g], minlength=m)
+    c = np.bincount(strata[~g], weights=y[~g], minlength=m)
+    T = n1 + n0
+    ok = (n1 > 0) & (n0 > 0)
+    return (a[ok] * n0[ok] / T[ok]).sum(), (c[ok] * n1[ok] / T[ok]).sum()
+
+
+def per_seed(sim, cfg):
+    tr = sim['tracers']
+    C = cfg.a6b_last + 1
+    S = tr['S'][:C + 1]
+    TH = tr['theta'][:C + 1]
+    PX = tr['place'][:C + 1]
+    n = S.shape[1]
+    low = S <= 2
+    nbA, nt = RB_A.size - 1, TB.size - 1
+    cnt = np.zeros((2, nbA)); hit = np.zeros((2, nbA))
+    up = np.zeros((2, 2)); ct = np.zeros((2, nt)); ht = np.zeros((2, nt))
+    num = np.zeros((3, 4)); den = np.zeros((3, 4)); raw = np.zeros((3, 4))   # raw: n1, hits1, n0, hits0
+    since = np.zeros(n, int)
+    tlow = np.zeros(n, int)
+    came = np.zeros(n, bool)
+    for N in range(1, C):
+        since = np.where(low[N], 0, since + 1)
+        tlow += low[N]
+        came |= low[N] & ~low[N - 1]
+        if N < cfg.a6b_first:
+            continue
+        # A, B, C (reentry_by_lean_collect.py)
+        for gi, g in enumerate([since == 1, since >= 3]):
+            sel = g & (S[N] > 2) & (S[N] <= 5)
+            k = np.digitize(S[N][sel], RB_A) - 1
+            y = low[N + 1][sel]
+            cnt[gi] += np.bincount(k, minlength=nbA)[:nbA]
+            hit[gi] += np.bincount(k, y, minlength=nbA)[:nbA]
+            s2 = g & (S[N] > 2) & (S[N] <= 2.5)
+            up[gi] += [s2.sum(), (np.abs(TH[N][s2]) >= 75).sum()]
+            kt = np.clip(np.digitize(TH[N][s2], TB) - 1, 0, nt - 1)
+            ct[gi] += np.bincount(kt, minlength=nt)
+            ht[gi] += np.bincount(kt, low[N + 1][s2], minlength=nt)
+        # D (reentry_history_ratios.py)
+        out_ = ~low[N]
+        if not out_.any():
+            continue
+        y = low[N + 1][out_].astype(float)
+        sb = np.digitize(S[N][out_], RB_D) - 1
+        tb = np.minimum(((TH[N][out_] + 90) / 10).astype(int), 17)
+        pb = PX[N][out_].astype(int)
+        strata = [np.zeros(sb.size, int), sb, sb * 18 + tb, (sb * 18 + tb) * 64 + pb]
+        sn = since[out_]
+        tl = tlow[out_]
+        groups = [(sn == 1, (sn == 1) | (sn >= 3)),
+                  (tl > np.median(tl), np.ones(sn.size, bool)),
+                  (came[out_], np.ones(sn.size, bool))]
+        for gi, (g, use) in enumerate(groups):
+            for si, s_ in enumerate(strata):
+                p, q = _parts(s_[use], g[use], y[use])
+                num[gi, si] += p
+                den[gi, si] += q
+            raw[gi] += [g[use].sum(), y[use][g[use]].sum(), (~g[use]).sum(), y[use][~g[use]].sum()]
+    with np.errstate(invalid='ignore', divide='ignore'):
+        ratio = num / den
+    return dict(n=cnt, k=hit, up=up, nt=ct, kt=ht, ratio=ratio, raw=raw, RB=RB_A, TB=TB,
+                first=cfg.a6b_first, last=cfg.a6b_last)
+
+
+def summarize(raws, cfg):
+    rows, summ = [], dict(modes={})
+    modes = [m for m in ('annealed', 'quenched', 'cosine') if any(r['mode'] == m for r in raws)]
+    for mode in modes:
+        R_ = sorted([r for r in raws if r['mode'] == mode], key=lambda r: r['seed'])
+        n = np.array([r['n'] for r in R_]); k = np.array([r['k'] for r in R_])
+        raw = np.array([r['raw'] for r in R_]); rat = np.array([r['ratio'] for r in R_])
+        ct = np.array([r['nt'] for r in R_]).sum(0); kt = np.array([r['kt'] for r in R_]).sum(0)
+        with np.errstate(invalid='ignore', divide='ignore'):
+            P = k / n                                        # seed, group, S bin
+            near_rec = n[:, 0, :5].sum(1) / raw[:, 0, 0]
+            near_lng = n[:, 1, :5].sum(1) / raw[:, 0, 2]
+        c = 0.5 * (TB[:-1] + TB[1:])
+        lean_share = ct[0][(c > 15) & (c < 60)].sum() / max(ct[0].sum(), 1)
+        sm = dict(P=P, n=n, k=k, ct=ct, kt=kt, ratio=rat, near_rec=near_rec, near_lng=near_lng,
+                  lean_share=lean_share, RB=RB_A, TB=TB, seeds=[int(r['seed']) for r in R_],
+                  first=int(R_[0]['first']), last=int(R_[0]['last']))
+        summ['modes'][mode] = sm
+
+        def add(q, v, extra=None):
+            mm, ss = st.mean_sd(v)
+            row = dict(mode=mode, quantity=q, mean=mm, spread_over_seeds=ss, seeds=len(R_))
+            row.update(extra or {})
+            rows.append(row)
+        add('chance of S <= 2 next cycle, S 2-2.1: just left', P[:, 0, 0])
+        add('chance of S <= 2 next cycle, S 2-2.1: out >= 3 cycles', P[:, 1, 0])
+        add('ratio just left / out >= 3 cycles at S 2-2.1 (per seed)', P[:, 0, 0] / P[:, 1, 0],
+            dict(smallest_seed=np.nanmin(P[:, 0, 0] / P[:, 1, 0]), largest_seed=np.nanmax(P[:, 0, 0] / P[:, 1, 0])))
+        add('share at S <= 2.5 among parcels out now: just left', near_rec)
+        add('share at S <= 2.5 among parcels out now: out >= 3 cycles', near_lng)
+        rows.append(dict(mode=mode, quantity='share of just-left parcels (S 2-2.5) leaning +15 to +60 deg (pooled)',
+                         mean=lean_share, seeds=len(R_)))
+        for gi, gn in enumerate(GROUPS):
+            for si, cn in enumerate(CONTROLS):
+                add('comeback ratio %s, control: %s' % (gn, cn), rat[:, gi, si])
+        for gi, gn in enumerate(('just left', 'out >= 3 cycles')):
+            for j in range(RB_A.size - 1):
+                add('chance of S <= 2 next cycle, %s, S %g-%g' % (gn, RB_A[j], RB_A[j + 1]), P[:, gi, j])
+    return rows, summ
