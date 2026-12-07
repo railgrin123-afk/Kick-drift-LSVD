@@ -60,3 +60,19 @@ def run_tracers(kicks, prm, cfg, cycles, dep_cycles=0, dep_rng=None, need_theta=
     return dict(S=S, theta=TH, place=PX, mean_lnS=mean_lnS, var_lnS=var_lnS, n=n,
                 med_shuf=np.array(med_shuf), med_reset=np.array(med_reset), dep_cycles=dep_cycles,
                 dep_rng=dep_rng)
+
+
+def random_matrix_shares(slopes, cycles, M, rng, Tau, cuts):
+    """P1: a product of independent random Jacobians J = [1 + Tau f, Tau; f, 1], every slope f
+    drawn with replacement from `slopes` (the kicks' own slopes) by `rng`. Returns the share
+    with S <= c for every cut, cycles 0..cycles. drafts/tracers.py ('random-matrix product'),
+    which recorded only c = 2; the draws are the same."""
+    a = np.ones(M); b = np.zeros(M); c = np.zeros(M); d = np.ones(M)
+    out = np.ones((len(cuts), cycles + 1))
+    for N in range(1, cycles + 1):
+        f = rng.choice(slopes, M); g = 1 + Tau * f
+        a, b, c, d = g * a + Tau * c, g * b + Tau * d, f * a + c, f * b + d
+        S = E.sigma_max(a, b, c, d)
+        for i, cc in enumerate(cuts):
+            out[i, N] = float((S <= cc).mean())
+    return out

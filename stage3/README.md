@@ -1,142 +1,208 @@
-# Stage 3: the kick-drift map in Python (`kdpy`) and six analyses
+# Stage 3: `kdpy`, the kick-drift map in Python: six analyses and eight figures
 
-**Status: untested.** All of this code was written without being run. The only check was `python -m py_compile` on each Python file, which only catches syntax errors. The MATLAB file has had no check of any kind. Run the check run first.
+**Status: untested.** This version (fixes 1-4, re-entry at other cutoffs, figures P1-P8) was written without being run. The only check was `python -m py_compile` on each file, which catches syntax errors only. Run the check run first.
 
-`kick_drift_stage2.m` is the specification. It has not been edited. `python_reference/` holds the reference scripts, copied unchanged from the uploaded zip. Their numbers are the checks below.
+`engine.py` (the map, the kicks, `sigma_max`) is unchanged and matches MATLAB. `python_reference/` holds the first reference scripts, unchanged. The reviewer's draft scripts for this version are not in the repository; their numbers are the P-checks below.
+
+**MATLAB is out of sync.** `matlab/kd_six_analyses.m` still implements the previous version: sampled cusps, the 47-row band only, and none of P1-P8. Until it is ported, use it only for the old analyses.
 
 ## Layout
 
 ```
-stage3/
-  kdpy/
-    config.py            all settings (dataclass) + command line
-    engine.py            the map, MATLAB-identical kicks, sigma_max, exact caustics (copied from kd_engine.py) + small new helpers
-    stats.py             fits, ranks, files (new; not in the requested layout, shared by the analyses)
-    bands.py             bands: material, amount maps, centre line, cusps, branches
-    tracers.py           tracer lattice every 4 px (S, lean, place; 6A extras)
-    a1_brightness.py     Analysis 1   brightness vs 1/s
-    a2_stripwidth.py     Analysis 2   strip width b^(-1/2)
-    a3_cusp_to_branch.py Analysis 3   which cusps become branches
-    a4_cusp_theory.py    Analysis 4   where and when cusps form
-    a5_branch_decay.py   Analysis 5   branch decay and what sets it
-    a6_dependence.py     Analysis 6A  dependence of the steps
-    a6_reentry.py        Analysis 6B  comeback to S <= 2
-    plots.py             one function per figure
-    checks.py            reference numbers, tolerances, PASS / FAIL / SKIP
-    run_all.py           one simulation pass per (mode, seed) -> every analysis
-  matlab/kd_six_analyses.m   the same six analyses in one MATLAB script (settings at the top)
-  python_reference/          the uploaded reference scripts (unchanged)
+stage3/kdpy/
+  config.py            every setting (dataclass) and its command-line flag
+  engine.py            the map, MATLAB-identical kicks, sigma_max (unchanged)
+  exact_line.py        NEW  exact piecewise-straight launched line (drafts/cusps_clean.py): caustics, cleaning,
+                            Lagrangian fold map, cusp births with an isolation distance
+  units.py             NEW  what Analyses 1-3 share: caustic records, brightness sources
+  bands.py             thick-band material maps; sampled centre lines (kick slopes, line length, legacy
+                       cusps); single-line and thin-band (BAND_ROWS) amount maps; branch labels; in_branch
+  tracers.py           tracer lattice every 4 px; random-matrix product (P1)
+  stats.py             fits, ranks, files
+  a1_brightness.py     Analysis 1   brightness against 1/s (unit: caustic)
+  a2_stripwidth.py     Analysis 2   strip width b^(-1/2); P8
+  a3_cusp_to_branch.py Analysis 3   which folds become branches (unit: caustic); P5, P6, P7
+  a4_cusp_theory.py    Analysis 4   caustics, weak stretch, kicks before folds, cusp births (secondary); P1, P3, P4
+  a5_branch_decay.py   Analysis 5   branch decay: count, material share, excess
+  a6_dependence.py     Analysis 6A  dependence of the steps
+  a6_reentry.py        Analysis 6B  comeback to the low set, at every low cut; P2
+  plots.py             one function per figure
+  checks.py            reference numbers, tolerances, PASS / FAIL / SKIP
+  run_all.py           one simulation pass per (mode, seed) feeds every analysis; ProcessPoolExecutor
 ```
-
-Each analysis module has `requirements(cfg)`, `per_seed(sim, cfg)` and `summarize(raws, cfg)`. For each (mode, seed), `run_all` simulates once, for as many cycles as the most demanding analysis needs. Each analysis then cuts its own part from that run.
-
-## Outputs (under `--root`, default `.`)
-
-| file | what |
-|---|---|
-| `out/<analysis>/<mode>_seed<k>.npz` | raw numbers of one seed (analysis folders: `a1_brightness`, `a2_stripwidth`, `a3_cusp_to_branch`, `a4_cusp_theory`, `a5_branch_decay`, `a6_dependence`, `a6_reentry`) |
-| `results/<analysis>_summary.csv` | every number of the analysis: mean and spread over seeds (or the bootstrap interval for Analysis 5) |
-| `results/checks.csv` | every check: expected, tolerance, got, PASS / FAIL / SKIP and why it was skipped |
-| `results/config_used.json` | the settings of the run |
-| `figures/a1_brightness_vs_stretch.png` | A: ln E vs ln S at the cusp; B: ln E vs r at the cusp |
-| `figures/a2_stripwidth.png` | A: E(2)/E(8), E(2)/E(4), E(4)/E(8) vs Kaplan; B: stretch cut-off vs b |
-| `figures/a3_quartiles.png` | chance to become a branch by birth window and stretch quarter, thr 1.5 / 2 / 3 |
-| `figures/a3_equation.png` | P(S) fits, S* vs thr and b, Kaplan products, brightness vs stretch coloured by threshold reached |
-| `figures/a4_cusp_theory.png` | first cusp vs n0, single lens, kick slope before cusps, caustic growth vs lambda + D/2, cusp rate per length |
-| `figures/a5_branch_decay.png` | branches alive, weakly stretched shares, decay rates with 95% intervals |
-| `figures/a6_dependence.png` | the four panels of dependence_plot.py |
-| `figures/a6_reentry.png` | A, B, C of reentry_by_lean_plot.py + D: history ratios after matching |
-
-Error bars and shaded bands are always the spread (sd, ddof 1) over seeds, never over rays. The exception is Analysis 5, where the intervals are 95% bootstrap intervals over seeds.
 
 ## Run order
 
-Run from `stage3/`. You need Python 3.9+ with numpy, scipy and matplotlib. Use separate `--root` folders so that runs with different settings do not overwrite each other's raw files.
+Run from `stage3/` with Python 3.9+, numpy, scipy and matplotlib. Give each run its own `--root`, so runs with different settings do not overwrite each other's raw files.
 
-1. Check run, the smallest run that hits cheap checks: Analyses 3, 4 and 6A, annealed, seeds 0-1, 20 cycles, DY 2.
+1. **Check run.** Annealed, seed 0, 20 cycles, Analyses 4 and 6A.
    ```
-   python -m kdpy.run_all --check-run --workers 2 --root runs/check
+   python -m kdpy.run_all --check-run --root runs/check
    ```
-   Expect PASS on A3-q1, A3-q4, A4-red-x, A4-red-t, A4-kappa, 6A-lag1, 6A-lag10, 6A-lag10c and 6A-reset. Everything else is SKIP. Stop here if any of these FAIL.
-2. Main run (Analyses 1-4, 6A, 6B):
+   Expect PASS on CR-share10, CR-share20, CR-caustics2/4/10/20, CR-red-caustic, CR-kappa, CR-births15-iso0/2/5/10, P3-new2, P3-new3, P3-all2, P3-all3, F1-sampled4-10 and F1-sampled4-20. 6A-lag1, 6A-lag10, 6A-lag10c and 6A-reset should also pass, but their numbers are means over several seeds and this run has one. Everything else is SKIP; CR-lambda and CR-D are skipped on purpose, as the fix prompt asks. **Stop here if any CR- check fails.**
+2. **Main run.** Analyses 1-4, 6A and 6B, both modes, seeds 0-4. This gives P1-P8 and most checks.
    ```
-   python -m kdpy.run_all --analyses 1,2,3,4,6a,6b --modes annealed,quenched --seeds 0-4 --cycles 40 --dy 2 --workers 4 --root runs/main
+   python -m kdpy.run_all --analyses 1,2,3,4,6a,6b --modes annealed,quenched --seeds 0-4 --cycles 40 --dy 2 --workers 2 --root runs/main
    ```
-3. The 10-seed caustic-growth check of Analysis 4:
+   The exact lines run to cycle 30 (`--caustic-nmax`). Tracers run to cycle 60 (`--lamD-cycles`). At start the program prints a memory estimate per pass and refuses `--workers` above available RAM / 2.5 GB unless you add `--force`.
+3. **10-seed caustic-growth checks** (the old Analysis 4 numbers):
    ```
-   python -m kdpy.run_all --analyses 4 --modes annealed,quenched --seeds 0-9 --cycles 40 --dy 2 --workers 4 --root runs/a4_10seeds
+   python -m kdpy.run_all --analyses 4 --modes annealed,quenched --seeds 0-9 --cycles 40 --dy 2 --workers 2 --root runs/a4_10seeds
    ```
-4. The Analysis 5 checks, at the reference's settings (40 cycles, seeds 0-9, DY 2):
+4. **Analysis 5 checks** at the reference's settings (40 cycles, seeds 0-9, DY 2):
    ```
-   python -m kdpy.run_all --analyses 5 --a5-seeds 0-9 --a5-cycles 40 --dy 2 --workers 4 --root runs/a5_check
+   python -m kdpy.run_all --analyses 5 --a5-seeds 0-9 --a5-cycles 40 --dy 2 --workers 2 --root runs/a5_check
    ```
-5. Analysis 5 proper (annealed, seeds 0-19, 60 cycles). This run also gives the whole-lattice and log-normal checks:
+5. **Analysis 5 proper** (seeds 0-19, 60 cycles; also the whole-lattice and log-normal checks):
    ```
-   python -m kdpy.run_all --analyses 5 --dy 2 --workers 4 --root runs/a5_main
+   python -m kdpy.run_all --analyses 5 --dy 2 --workers 2 --root runs/a5_main
    ```
 
-To redo only the summaries, CSVs, figures and checks from existing `out/`, add `--summarize-only` to any command.
+To redo only the summaries, CSVs, figures and checks from an existing `out/`, add `--summarize-only` to any command. `--legacy-cusps` also runs the old sampled cusp finder, for comparison; it is drawn in `a4_cusp_isolation_sensitivity.png`.
 
-MATLAB: open `matlab/kd_six_analyses.m`, set the SETTINGS block (`S.check_run = true` gives the check run) and run it. Outputs go to `matlab/run_matlab/` in the same layout, as `.mat` files.
+**If a worker dies** (killed by the system, usually out of memory), the run stops with an error naming the (mode, seed) it was running. A marker file `out/_running/<mode>_seed<k>.txt` exists while each pass runs. Rerun with fewer `--workers` or a smaller `--max-pieces`.
+
+## Outputs (under `--root`)
+
+| file | what |
+|---|---|
+| `out/<analysis>/<mode>_seed<k>.npz` | raw numbers of one seed, with the run's numeric settings (`settings/...`) |
+| `results/<analysis>_summary.csv` | every number: mean and spread over seeds or over band x seed (Analysis 5: bootstrap intervals) |
+| `results/checks.csv` | every check: expected, tolerance, got, PASS / FAIL / SKIP, why skipped, source |
+| `results/config_used.json` | the settings of the run |
+| `figures/a1_brightness_vs_stretch.png` | ln(amount) against ln S and r at every caustic, by brightness source; slopes by source (main and excess) |
+| `figures/a2_stripwidth.png` | excess ratios E(2)/E(8), E(2)/E(4), E(4)/E(8) by source; E(2)/E(8) by time window |
+| `figures/P8_band_blurs_folds.png` | one fold as a single line and as the 47-row band at b = 2, 4, 8; where each row's fold edge sits |
+| `figures/P5_branch_births_by_cycle.png` | new branches per cycle (thr 1.5, 2, 3); share of caustics inside a branch |
+| `figures/P6_weak_stretch_over_time.png` | share inside a branch by ln S quarter; least minus most by ln S and by r; ratio |
+| `figures/P7_cutoff_S_star.png` | chance inside a branch against S: band thresholds, line widths, halfway-S table, BAND_ROWS, peak definition, halfway S against b |
+| `figures/P1_weak_stretch_vs_lognormal.png` | share with S ≤ 2 against cycle with the log-normal curve and random matrices; rate by cutoff |
+| `figures/P3_folds_after_focusing_kicks.png` | kick slope met by each point of the red line, folds hatched, zoom; slope before folding (all lines) |
+| `figures/P4_caustics_vs_kaplan.png` | exact caustic count against cycle with λ + D/2 and λ; growth of each band and seed |
+| `figures/a4_cusp_isolation_sensitivity.png` | cusp births per cycle, per length, first birth and kick slope at isolation 0, 2, 5, 10 px |
+| `figures/a5_branch_decay.png` | branch count, material share, excess; weakly stretched shares; rates with 95% intervals |
+| `figures/a6_dependence.png` | the four panels of dependence_plot.py |
+| `figures/a6_reentry.png` | comeback against S, lean by group, comeback against lean, history ratios (S ≤ 2) |
+| `figures/a6_reentry_low_cuts.png` | the three history ratios at every low cut (`--low-cuts`) |
+| `figures/P2_comeback_nearness_and_lean.png` | % back at S ≤ 2 by S now and lean; three lean bins against S |
+
+Error bars and shaded bands are always the spread (sd, ddof 1) over seeds, or over band x seed where the unit is one band of one seed. They are never computed over rays or caustics. Analysis 5 uses 95% bootstrap intervals over seeds. On log axes zeros are not drawn: the line breaks there.
 
 ## Checks
 
-The tolerance is twice the quoted spread when one is quoted. Otherwise it is 10% of the value, but never less than half a unit of the last quoted digit. The cusp position ± is used as quoted, and a quoted range is used as the range. A check is SKIPPED when the run lacks the settings the number was made with.
+Tolerances:
+- **Check-run values:** as given in the fix prompt.
+- **Draft numbers (P1-P8, cusp births, Fix 1 table):** one unit of the last quoted digit, because the computation is the same.
+- **Older references:** twice the quoted spread when one is quoted; otherwise 10% of the value, but never less than half a unit of the last digit.
+- **Quoted ranges:** used as the range.
 
-| id | check | expected | tolerance | needs | run |
-|---|---|---|---|---|---|
-| A3-q1 | thr 2, b 4, annealed, cusps of cycles 10-20, least-stretched quarter (ln S) became a branch | 0.56 | ±0.056 | annealed, DY 2, ≥ 20 cycles, ≥ 2 seeds | 1, 2 |
-| A3-q4 | same, most-stretched quarter | 0.13 | ±0.013 | same | 1, 2 |
-| A4-red-x | seed 0 annealed, red band, first cusp x | 765 px | ±10 | seed 0, LINE_DENS 4 | 1, 2 |
-| A4-red-t | same, time | 2.435 | ±0.02 | same | 1, 2 |
-| A4-kappa | kappa = Tau rms(f) | 0.37 | ±0.037 | annealed | 1, 2 |
-| A4-growth-ann | exact caustic count growth, cycles 10-30 | 0.242 | ±0.018 | annealed, seeds 0-9, ≥ 30 cycles | 3 |
-| A4-lamD-ann | lambda + D/2, cycles 10-30 | 0.234 | ±0.012 | same | 3 |
-| A4-growth-que | quenched, caustic growth | 0.198 | ±0.0198 | quenched, seeds 0-9 | 3 |
-| A4-lamD-que | quenched, lambda + D/2 | 0.185 | ±0.0185 | same | 3 |
-| A5-10-35 | visible branches (thr 2) decay 10-35 [CI 0.089, 0.142] | 0.109 | ±0.0109 | seeds 0-9, 40 cycles, DY 2 | 4 |
-| A5-10-30 | same, 10-30 [CI 0.084, 0.117] | 0.100 | ±0.010 | same | 4 |
-| A5-15-35 | same, 15-35 [CI 0.093, 0.166] | 0.122 | ±0.0122 | same | 4 |
-| A5-low-10-35 | weakly stretched (S ≤ 2) band share decay 10-35 [CI 0.119, 0.138] | 0.128 | ±0.0128 | same | 4 |
-| A5-lattice | whole lattice S ≤ 2 share decay, 20-60 | 0.1085 | ±0.0036 | 60 cycles | 5 |
-| A5-lognormal | lambda²/(2D), 20-60 | 0.0717 | ±0.0072 | 60 cycles | 5 |
-| 6A-lag1 | Pearson ln S(1), ln S(2), real | 0.58 | ±0.058 | annealed | 1, 2 |
-| 6A-lag10 | Pearson ln S(10), ln S(11), real | 0.955 | ±0.0955 | ≥ 11 cycles | 1, 2 |
-| 6A-lag10c | same, independent-steps copy | 0.949 | ±0.0949 | same | 1, 2 |
-| 6A-lag20 / 6A-lag20c | Pearson ln S(20), ln S(21), real / copy | 0.980 / 0.975 | ±10% | ≥ 21 cycles | 2 |
-| 6A-med30 / 6A-med30s | median S at cycle 30, real / shuffled past | 166 / 165 | ±10% | seeds 0-4, ≥ 30 cycles | 2 |
-| 6A-reset | median S of the kick alone, every cycle | 1.3-1.5 | range | annealed | 1, 2 |
-| 6A-next-ann | next-step Pearson, annealed | +0.164 | ±0.008 | seeds 0-4, 40 cycles | 2 |
-| 6A-next-que | next-step Pearson, quenched | +0.164 | ±0.102 | same | 2 |
-| 6A-next-copy | same, copy, abs | 0.000 | ±0.01 | 40 cycles | 2 |
-| 6A-dec-ann / -annc | S ≤ 2 share decay 20-40, real / copy (annealed) | 0.118 / 0.132 | ±0.008 / ±0.008 | seeds 0-4, ≥ 40 cycles | 2 |
-| 6A-dec-que / -quec | same, quenched | 0.048 / 0.115 | ±0.022 / ±0.036 | same | 2 |
-| 6B-rec / 6B-lng | chance of S ≤ 2 next cycle at S 2-2.1: just left / out ≥ 3 cycles | 0.26 / 0.41 | ±10% | annealed, seeds 0-4 | 2 |
-| 6B-ratio-range | per-seed ratio of the two | 0.62-0.67 | range ±10% | same | 2 |
-| 6B-near-rec / -lng | share at S ≤ 2.5: just left / out ≥ 3 | 0.51 / 0.02 | ±0.051 / ±0.005 | same | 2 |
-| 6B-lean | just-left parcels (S 2-2.5) leaning +15° to +60° | 0.78 | ±0.078 | same | 2 |
-| 6B-(i)-0..2 | comeback ratio (i) none / S / S + lean | 5.3 / 0.71 / 1.01 | ±10% / ±10% / ±0.14 | same | 2 |
-| 6B-(ii)-0..2 | ratio (ii) | 3.3 / 0.87 / 1.03 | ±10% / ±10% / ±0.06 | same | 2 |
-| 6B-(iii)-0..2 | ratio (iii) | 3.6 / 0.78 / 0.99 | ±10% / ±10% / ±0.08 | same | 2 |
-| 6B-que-(i)-0..2 | quenched ratio (i) | 5.4 / 0.66 / 1.00 | ±10% | quenched, seeds 0-4 | 2 |
+A check is SKIPPED when the run does not have the seeds or settings the number was made with. The settings are read from the raw files, not from the command line.
 
-Sources: A3 is from `bands_branches_cusps.py` (README_reference.md). A5 is from `branch_decay_check.py`. 6A is from `dependence_collect.py` and `dependence_plot.py`. 6B is from `reentry_by_lean_*.py` and `reentry_history_ratios.py`. A4, the A5 whole-lattice and log-normal numbers, and the 6A and 6B numbers as quoted are from the task prompt.
+### Check run (fix prompt, Fix 4; annealed, seed 0) — run 1
 
-## Definitions I had to choose (not given in the brief)
+| id | check | expected | tolerance |
+|---|---|---|---|
+| CR-share10 / 20 | share of tracer rays (every 4 px) with S ≤ 2 at cycle 10 / 20 | 0.08816 / 0.01819 | ±1e-5 |
+| CR-lambda / CR-D | λ, D of seed 0 over cycles 20-60 (60-cycle run; SKIP in the check run) | 0.1525 / 0.1621 | ±0.0005 |
+| CR-caustics2/4/10/20 | red centre line (row 842.93), exact raw caustic count, cycles 2, 4, 10, 20 | 4, 34, 88, 1120 | exact |
+| CR-red-caustic | a raw caustic of the red line within 10 px and 0.02 cycles of (x 765, t 2.435) | nearest ≤ 1 (in units of the allowed distance) | range 0..1 |
+| CR-kappa | kappa = Tau rms(kick slope), first 60 kicks | 0.3704 | ±0.0005 |
+| CR-births15-iso0/2/5/10 | exact cusp births in cycle 15, red line, isolation 0, 2, 5, 10 px (fix prompt, Fix 1) | 429, 212, 79, 27 | iso 0 exact; others range [v - 3, v] |
 
-1. **Band rows.** I used the reference geometry: rows 820-866, 960-1006 and 1101-1147, with the centre lines at 842.9, 983.4 and 1123.9. The prompt says 960-1007 and 1100-1147.
-2. **Cusp moment.** A cusp is recorded at the exact moment the run's middle point has a = 0, so e^r = |c| holds exactly. The reference records it at the detection moment, which can be up to 1/20 cycle later.
-3. **Wrapped runs.** A run of flipped points through the end of the closed line is joined into one run. The reference treats it as two.
-4. **Branch labelling.** Labelling is periodic in x, as the prompt asks. The reference does not join across x = 0. A branch's x0 is the circular mean of its first-moment strips; the reference uses the plain mean.
-5. **Cusp to branch.** A cusp became a branch if its own strip or a ±1 strip at its moment is inside a branch, searched in the order own, -1, +1, among kept branches only. The reference can stop at a short-lived region in its own strip.
-6. **Fold brightness (A1-A3).** This is the largest amount within ±1 strip of the cusp's centre-line point, followed 0.5 and 1.0 cycle after the cusp. The A1 figure and the A3 scatter use 0.5 cycle; the CSVs have both. A2's ratios use both, and its cut-off is independent of delta.
-7. **A1 secondary (branches).** The excess is the mean amount in the branch's first half cycle minus 1, against ln S and r at birth. It is labelled selection-biased.
-8. **A2 cut-off.** This is the 90th percentile of S (and of e^r) at the cusp, among the cusps of cycles 0-C that became a branch at thr 2. It needs at least 5 such cusps per seed and width.
-9. **A3 quarters.** Quarters are ranked within each seed and window, and a window needs at least 8 cusps in a seed. The P(S) fit uses ln S bins of 0.25 from 0 to 12, keeps bins with ≥ 20 cusps (pooled), weights by count, and is fitted on pooled seeds and on each seed (for the spread).
-10. **A4 single lens.** f1 is the slope the cusp's own centre-line point met at kick 1. "All points" for the kick-slope comparison means every centre-line point of every band at every cycle m..C. Caustic counts are exact on the three band centre lines and averaged over the bands before fitting. Growth and lambda, D are fitted over cycles 10-30 inclusive. The cusp rate per length uses the line length at the start of the cycle.
-11. **A5 bootstrap.** Each set of windows gets a fresh `default_rng(1)`, with one resample of the seeds per draw shared by every quantity. With the check windows in the reference order, this reproduces the reference's draws exactly. The whole-lattice and log-normal fits cover cycles 20..end inclusive, per seed.
-12. **6A bins.** The next-step bins use each seed's own quantile edges. The reference uses the first seed's edges for all seeds; this changes only panel C's curve, not any check.
-13. **Tolerances.** Where no spread is quoted, 10% is loose for correlations near 1 (0.955 ± 0.0955). "Copy 0.000" uses ±0.01. The 6B per-seed range check widens 0.62-0.67 by 10%.
-14. **A3 check with 2 seeds.** The check run uses 2 seeds, while the reference number may come from more seeds. A FAIL there with values near the edge is not yet a bug.
-15. **Centre-line density.** This is 4 points per px, as in the reference. MATLAB stage 2 uses 32. Sampled caustic counts undercount late; the exact counts do not.
-16. **MATLAB shuffles and bootstrap.** These use `RandStream('mt19937ar', 100+seed)` and `RandStream('mt19937ar', 1)`. numpy's `default_rng` cannot be reproduced in MATLAB, so the 6A copy and shuffled curves and the A5 intervals differ in their random part. Kicks are identical in both languages. The MATLAB P(S) fit uses `fminsearch` (logit Pmax, log S*, log k) where Python uses `curve_fit`.
+### Fix 1 table (seed 0, red) — runs 1, 2
+
+| id | check | expected | tolerance |
+|---|---|---|---|
+| F1-exact30 | exact raw caustic count at cycle 30 | 14512 | exact |
+| F1-sampled4-10/20/30 | sign changes of a on the centre line sampled at 4 points per px, cycles 10, 20, 30 | 62, 474, 1706 | ±1 |
+| F1-sampled32-10/20/30 | same at 32 points per px (needs `--line-dens 32`) | 78, 676, 4210 | ±1 |
+
+### Fix 2 (quoted ranges) — run 2
+
+| id | check | expected |
+|---|---|---|
+| F2-line-2v8 | single line: median E(2)/E(8) in every window 0-10, 10-20, 20-30 (mean over seeds) | within 1.65-2.4 |
+| F2-band-2v8 | 47-row band (BAND_ROWS 47): same | within 1.01-1.03 |
+
+### Draft figures (fix prompt, section 3) — run 2 (run 1 for P3)
+
+| id | check | expected | tolerance |
+|---|---|---|---|
+| P1-measured / -sd | share S ≤ 2: decay per cycle 20-60, seeds 0-4 | 0.109 / 0.005 | ±0.001 |
+| P1-lognormal | log-normal curve, same window | 0.083 | ±0.001 |
+| P1-longtime | λ²/2D | 0.071 | ±0.001 |
+| P1-random-matrices | random matrices (seed 0's slopes, default_rng(7)) | 0.111 | ±0.001 |
+| P1-cut1.25 ... P1-cut10 | decay by cutoff 1.25, 1.5, 2, 3, 5, 10 | 0.110, 0.109, 0.109, 0.107, 0.104, 0.099 | ±0.001 |
+| P1-x-curve / P1-x-long | measured / log-normal curve; measured / long-time rate | 1.3 / 1.5 | ±0.05 |
+| P2-lean0 ... P2-lean11 | % back at S ≤ 2, S now 2-2.1, lean -90 ... +90 (15° bins), cycles 3-30, seeds 0-4 pooled | 14, 55, 63, 59, 46, 35, 30, 29, 28, 26, 18, 3 | ±1 |
+| P3-new2 / P3-new3 | seed 0 red: mean kick slope at the last kick, points that fold in cycle 2 / 3 | -0.84 / -0.74 | ±0.01 |
+| P3-all2 / P3-all3 | same, all points ("about 0") | 0 | range ±0.05 |
+| P4-raw / -sd, P4-clean / -sd | exact caustic growth 10-24, 3 seeds x 3 bands: raw, folds > 1 px | 0.256 ± 0.009, 0.255 ± 0.009 | ±0.001 |
+| P4-kaplan / P4-lambda | λ + D/2, λ (seeds 0-4, cycles 20-60) | 0.235 / 0.153 | ±0.001 |
+| P5-births0 ... 5 | new branches per band, cycles 0-5 (thr 2, b 4, thick band DY 2) | 1.89, 2.33, 0.44, 0.44, 0.67, 1.00 | ±0.01 |
+| P5-share1 ... 24 | % of caustics inside a branch, cycles 1-24 | 100, 99, 82, 67, 57, 50, 51, 39, 37, 31, 30, 22, 20, 22, 17, 14, 16, 13, 12, 8.5, 7.2, 5.8, 5.6, 3.4 | ±1 (±0.1 for one decimal) |
+| P6-diff1 ... 11 | least minus most stretched (points), windows 2-4 ... 22-24, mean of 9 | 42, 31, 1, 7, 14, 12, 5, 8, 7, 4, 2 | ±1 |
+| P7-... 6-24 | halfway S, cycles 6-24: band thr 1.5, 2, 3; line b 2, 4, 8 | 15, 11, 9; 9, 9, 9 | ±1 |
+| P7-... 12-18 / 18-24 | band 1.5: 26 / 41; band 2: 14 / 16; band 3: 32 / 81; line 2 px: 12 / 13; line 4 px: 11 / 15; line 8 px: 11 / 15 | as listed | ±1 |
+| P8-line-w2/4/8 | peak amount at the fold, single line, b = 2, 4, 8 | 13.2, 9.6, 9.0 | ±0.1 |
+| P8-band-w2/4/8 | same, 47-row band | 6.0, 6.0, 6.0 | ±0.1 |
+| P8-spread | spread of the rows' fold edge, 5th-95th percentile | 43 px | ±1 |
+
+P5-P7 use the drafts' seeds 0-2 (`sm['ref']`) when the run has them. P1 and P2 use seeds 0-4. P4 counts use seeds 0-2; its λ and D use seeds 0-4.
+
+### Older references — runs 2-5
+
+| id | check | expected | tolerance | run |
+|---|---|---|---|---|
+| A4-growth-ann / -lamD-ann | exact caustic growth 10-30 (mean over bands, then fit) / λ + D/2 10-30, seeds 0-9 | 0.242 / 0.234 | ±0.018 / ±0.012 | 3 |
+| A4-growth-que / -lamD-que | same, quenched | 0.198 / 0.185 | ±10% | 3 |
+| A5-10-35 / 10-30 / 15-35 | branch regions (thr 2) decay | 0.109 / 0.100 / 0.122 | ±10% | 4 |
+| A5-low-10-35 | band share S ≤ 2 decay 10-35 | 0.128 | ±10% | 4 |
+| A5-lattice / A5-lognormal | whole lattice S ≤ 2 decay 20-60 / λ²/(2D) | 0.1085 / 0.0717 | ±0.0036 / ±10% | 5 |
+| 6A-lag1 / lag10 / lag10c / lag20 / lag20c | Pearson ln S(N), ln S(N+1), real / copy | 0.58 / 0.955 / 0.949 / 0.980 / 0.975 | ±10% | 1, 2 |
+| 6A-med30 / med30s | median S at cycle 30, real / shuffled past | 166 / 165 | ±10% | 2 |
+| 6A-reset | median S of the kick alone stays within | 1.3-1.5 | range | 1, 2 |
+| 6A-next-ann / -que / -copy | next-step Pearson | 0.164 / 0.164 / 0.000 | ±0.008 / ±0.102 / ±0.01 | 2 |
+| 6A-dec-ann / annc / que / quec | S ≤ 2 share decay 20-40, real / copy | 0.118 / 0.132 / 0.048 / 0.115 | ±0.008 / ±0.008 / ±0.022 / ±0.036 | 2 |
+| 6B-rec / 6B-lng | chance of S ≤ 2 next cycle at S 2-2.1: just left / out ≥ 3 | 0.26 / 0.41 | ±10% | 2 |
+| 6B-ratio-range | per-seed ratio of the two | 0.62-0.67 | range ±10% | 2 |
+| 6B-near-rec / -lng, 6B-lean | share at S ≤ 2.5; leaning +15° to +60° | 0.51 / 0.02, 0.78 | ±10% (0.02: ±0.005) | 2 |
+| 6B-(i)/(ii)/(iii)-0..2 | comeback ratios, control none / S / S + lean (low set S ≤ 2) | 5.3/0.71/1.01; 3.3/0.87/1.03; 3.6/0.78/0.99 | ±10%; ±2 sd where quoted | 2 |
+| 6B-que-(i)-0..2 | quenched ratio (i) | 5.4 / 0.66 / 1.00 | ±10% | 2 |
+
+Sources: check-run values, the Fix 1 table and the cusp births are from the fix prompt (Fix 1, Fix 4). P1-P8 are from the fix prompt, section 3 (drafts `p1_decay.py`, `p2_reentry.py`, `p3_kicks.py`, `p4_p5.py`, `p6_p7.py`, `p8_blur.py`). A4 is from the stage-3 prompt. A5 is from `branch_decay_check.py`. 6A is from `dependence_collect.py` and `dependence_plot.py`. 6B is from `reentry_by_lean_*.py` and `reentry_history_ratios.py`. The `source` column of `checks.csv` names each one.
+
+## Definitions I had to choose
+
+Fix 1:
+1. **Caustic, not cusp, as the unit.** Analyses 1-3 use every caustic record of the three exact centre lines (every 5 moments, folds narrower than 1 px merged). A caustic is "inside a branch" if its moment (rint(t · NSUB)) and strip, or a ±1 strip, is inside the label map (`in_branch`, ported).
+2. **Cusp isolation.** `exact_cusps` records each birth's distance to the nearest other caustic. A birth counts at isolation d when that distance is ≥ d. The draft's distance did not wrap around x = 0 / 1920; I fixed that. The fix can only make distances smaller, so it can only remove births at isolation > 0. That is why the check range is [v - 3, v]; the width of 3 is my guess.
+3. **The (765, 2.435) check** uses raw caustics (no cleaning) at every moment of cycles ≤ 3 (`--fine-until`). "Within 10 px and 0.02 cycles" means both at once, with circular x.
+4. **kappa** is over the first 60 kicks (`--kappa-kicks`). The fix prompt does not say how many; if CR-kappa misses by a little, try other lengths.
+5. **Legacy cusps** (`--legacy-cusps`) are used only in the isolation-sensitivity figure and the CSV.
+
+Fix 2:
+6. **Brightness of a caustic** is the largest amount in its strip or a ±1 strip at its own moment (no delay after the caustic).
+7. **BAND_ROWS.** n rows 1 px apart, centred on the centre line (842.93, ...). Points per px per row = max(4, ceil(64 / n)). The 1-row case is the single line. The thick band (DY spacing) stays as a separate series.
+8. **A1 main fit** is ln(amount) against ln S and r. Caustics with amount exactly 0 cannot be logged; they are counted, not hidden. The excess fit drops amount ≤ 1 and reports the count.
+9. **A2** reports the median excess ratio over caustics with both excesses > 0, per seed, overall and per window. The old 90th-percentile S cut-off is dropped; P7's halfway S replaces it.
+
+Fix 3:
+10. **A5 material share** = sum over strips inside kept branches of the amount, divided by the number of strips. **Excess** = the same sum of (amount - thr). Both are per band, then averaged over the three bands. Both are fitted at the moment resolution over the same windows and bootstrap draws as the count.
+
+Fix 4:
+11. **Memory estimate** is rough: exact lines at 300 bytes per piece and pieces ≈ 1920 e^(0.3 N), capped at `--max-pieces`, plus the maps and tracers. The refusal applies only when `--workers` > 1. When RAM cannot be read, nothing is checked.
+12. **Dead worker.** The error names the pass whose marker file is left. If several passes were running, all of their names are listed.
+
+Section 2 and figures:
+13. **6B at other cuts.** History (just left, cycles in the set, came back) and outcome both use S ≤ c. The "same S" strata are the S ≤ 2 strata scaled by c/2. Parts A-C and P2 stay at S ≤ 2.
+14. **P1** shading is sd over seeds; the draft used min-max. Random matrices run per seed with `default_rng(7)`; P1-random-matrices checks seed 0's.
+15. **P3 panel C** averages the per-line means over seeds x bands. "About 0" is checked as |mean| ≤ 0.05.
+16. **P4's long window (10-30)** is fitted only where all of cycles 10-30 are within the piece budget.
+17. **P5** error bars are sd over band x seed; the draft used min-max.
+18. **P6** skips windows with fewer than 40 caustics (as the draft). The ratio is least / most, blank where most = 0. The r variant ranks by r = ½ ln(a² + c²).
+19. **P7 peak definition**: a caustic counts when the amount next to it reaches the threshold. There is no connected region and no lifetime. The BAND_ROWS and peak variants use thr 2, b 4 (bands) or b 2/4/8 (lines). The free fit ln S_half = c - α ln thr - β ln b uses the main window. Its error bars are the spread of per-seed halfway S values.
+20. **P8** uses the line at y 842.9 (the draft's rounding) and 4 points per px per band row.
+21. **Reference subsets.** Checks use seeds 0-4 (P1, P2) or 0-2 (P4-P7) out of whatever the run has, so a larger run still checks against the drafts.
+
+Kept from the previous version: the band geometry (rows 820-866, 960-1006, 1101-1147); periodic branch labelling; the A5 bootstrap (`default_rng(1)`, one resample per draw shared by every quantity); 6A next-step bins with each seed's own quantile edges.

@@ -23,7 +23,7 @@ FIT = (20, 40)
 
 
 def requirements(cfg):
-    return dict(modes=cfg.modes, seeds=cfg.seeds, cycles=cfg.cycles, tracers=True, dependence=cfg.cycles)
+    return dict(modes=cfg.modes, seeds=cfg.seeds, cycles=cfg.cycles, tracers=cfg.cycles, dependence=cfg.cycles)
 
 
 def per_seed(sim, cfg):
