@@ -17,6 +17,12 @@
 %      A5  branch decay over 60 cycles: the count of regions AND the share of material in
 %          branches AND the excess brightness, thresholds 1.5 / 2 / 3.
 %      A6a dependence of the stretching steps; A6b re-entry history at low cuts 1.5 / 2 / 3.
+%      A7  do long-lived branches form early (birth cohorts, Kaplan-Meier, censoring at the end
+%          of the run), and does low stretch at birth predict a long life within a cohort?
+%          Thick band over all cycles; the single launched line over all cycles second.
+%      A8  of the caustics inside branches, the share from S <= 2, 2-10, 10-100, > 100,
+%          against the same share among all caustics (A3's unit and A3's "inside").
+%      A9  the halfway S of P7 as a rank of the caustics' S, window by window.
 %      P1-P8 the eight figures of the review, one panel per figure.
 %    Our colours: kd3_palette and its helpers (copied at the very end), also used for the
 %    colour edits of the main part (dot_cmap, cmap_blue_yellow, band_cmap, contours, ...).
@@ -28,6 +34,10 @@
 %       S3.MODES x S3.SEEDS, CYCLES / CAUSTIC_CYCLES; one runs/<mode>_seed<k>.mat per run,
 %       then stage3_results.mat, the checks table and every figure (PNG + .fig + CSV).
 %    3  redraw only:          S3.REPLOT_ONLY = true;   (reads stage3_results.mat)
+%    4  A7-A9 from saved runs: RUN.MAIN = false;  S3.CHECK_RUN = false;  S3.EXTRA_FROM_RUNS = true;
+%       reads runs/<mode>_seed<k>.mat (no new simulation; the single line's maps are made
+%       again from kicks checked against the file), adds A7-A9 and their checks to
+%       stage3_results.mat and draws only the A7-A9 figures. A full run (2) includes A7-A9.
 %    RUN.MAIN = true runs the stage-2 script first, exactly as before; Stage 3 then runs
 %    after it (RUN.STAGE3). Stage 3 never reads the main run's results.
 %    Output: S3.FOLDER (figures_stage3/) in the folder MATLAB is in.
@@ -54,6 +64,12 @@
 %    A6b1_comeback_by_S            A6b2_lean_by_group           A6b3_comeback_by_lean
 %    A6b4_history_ratios           A6b5_cuts_just_left          A6b6_cuts_many_cycles
 %    A6b7_cuts_came_back
+%    A7a_life_vs_birth             A7b_survival_by_cohort       A7c_long_chance_by_cohort
+%    A7d_long_share_by_cohort      A7e_life_vs_birth_stretch    A7f_by_threshold
+%    A7g_merging_check             A7h_life_vs_peak
+%    A8a_branch_caustics_by_S      A8b_all_caustics_by_S        A8c_enrichment
+%    A8d_by_definition
+%    A9a_halfway_by_window         A9b_rank_by_window
 %    (A3 is drawn as P5-P7.)
 %  ----------------------------------------------------------------------
 %  (the stage-2 header, unchanged:)
@@ -702,6 +718,16 @@ S3.P7_WINDOWS     = [6 24; 6 12; 12 18; 18 24];   % P7 windows (the first one po
 S3.P7_MIN         = 100;           % P7: ln S bins with fewer caustics (pooled) are left out
 S3.P8             = struct('SEED', 0, 'CYCLE', 5, 'BAND_DENS', 4, 'ROW_DENS', 16);  % P8: the fold shown
 S3.ROWS_DENS_MIN  = 4;             % thin bands: at least this many points per px per row
+% ---- Stage 3: A7-A9 (CLAUDE_CODE_A7_PROMPT.md; a missing line falls back to the value shown) ----
+S3.EXTRA_FROM_RUNS  = false;      % true: A7-A9 from runs/*.mat, no new simulation (needs a finished full run)
+S3.A7_COHORTS       = [0 2; 2 6; 6 12; 12 24; 24 40];   % birth-cycle groups (a <= floor(t0) < b)
+S3.A7_LONG          = [5 10 20];  % "long-lived" cutoffs in cycles (eligible: born <= CYCLES - L)
+S3.A7_BIRTH_WINDOW  = 0.25;       % cycles after t0 in which caustics give the stretch at birth
+S3.A7_LINE          = true;       % also the single launched line over all CYCLES (main width)
+S3.A7_PEAK_BINS     = [1.5 2 2.5 3 4 6 10 20 Inf];  % peak-brightness bins for A7h
+S3.A8_CUTS          = [2 10 100]; % S groups: <= 2, 2-10, 10-100, > 100
+S3.A8_WINDOWS       = [0 4; 4 8; 8 12; 12 16; 16 20; 20 24];   % A8 cycle windows (a < t <= b)
+S3.A9_WINDOWS       = [6 24; 12 15; 15 18; 18 21; 21 24];       % A9 windows; the first = P7's pooled one
 % ---- Stage 3: the main script's own constants, copied here (never retyped) ----
 S3.PHYS = struct('Tau', Tau, 'cols', cols, 'rows', rows, 'row0', row0, 'K', K, 'K_STD', K_STD, ...
                  'cf_x', cf_x, 'nJit', 0, 'kick_mode', KICK_MODE, 'run_seed', randomSeed);
@@ -7833,8 +7859,10 @@ end
 % arithmetic (they are ports of the reviewed Python, which matches MATLAB to ~1e-14).
 
 function R = kd3_main(S3)
-% Stage 3 entry: the check run, the full run, or a redraw from stage3_results.mat.
+% Stage 3 entry: the check run, the full run, A7-A9 from the saved runs, or a redraw from
+% stage3_results.mat.
 tAll = tic;
+S3 = kd3_a7a9_defaults(S3);             % A7-A9 settings missing from an older settings block
 kd3_validate(S3);
 if ~isfolder(S3.FOLDER), mkdir(S3.FOLDER); end
 rfile = fullfile(S3.FOLDER, 'stage3_results.mat');
@@ -7847,6 +7875,11 @@ if S3.REPLOT_ONLY
     fprintf('Redrawing from %s (results saved %s).\n', rfile, R.info.saved);
     kd3_print_checks(R.checks);
     kd3_figures(R, S3);
+    return;
+end
+if S3.EXTRA_FROM_RUNS                   % A7-A9 from the saved run files, no new simulation
+    R = kd3_extra_from_runs(S3);
+    fprintf('Stage 3 A7-A9 from the saved runs finished in %.1f min.\n', toc(tAll) / 60);
     return;
 end
 if S3.CHECK_RUN
@@ -7884,6 +7917,7 @@ end
 fprintf('\nSummarizing ...\n');
 R = kd3_summarize(PS, S3);
 R.checks = kd3_checks(R, S3);
+R.checks = kd3_checks_a7a9(R.checks, R, S3, false);
 R.info.saved = datestr(now, 'yyyy-mm-dd HH:MM'); %#ok<TNOW1,DATST>
 save(rfile, 'R', '-v7.3');
 d = dir(rfile);
@@ -8015,6 +8049,11 @@ fprintf('    single lines and thin bands (%s rows, %d cycles): %.0f s\n', mat2st
 t1 = tic;
 sim.br = kd3_all_branches(sim, S3);
 fprintf('    branch labels: %.0f s\n', toc(t1));
+if S3.A7_LINE                           % A7: the single launched line over all CYCLES (main width)
+    t1 = tic;
+    sim.a7line = kd3_a7_line_maps(kk, C, S3, ph);
+    fprintf('    A7 single lines (main width, %d cycles): %.0f s\n', C, toc(t1));
+end
 % exact centre lines
 for k = 1:3
     t1 = tic;
@@ -8841,6 +8880,10 @@ P.a1 = kd3_a1_seed(cs, srcs, S3, Te);
 P.a2 = kd3_a2_seed(cs, srcs, S3, Te);
 P.a3 = kd3_a3_seed(sim, S3);
 P.a5 = kd3_a5_seed(sim, S3);
+P.a7 = kd3_a7_seed(sim, S3);
+P.a8 = kd3_a8_seed(sim, S3);
+P.a9 = kd3_a9_seed(sim, S3);
+P = kd3_a7a9_refs(P);                   % the A5 / A3 numbers the A7-A9 checks compare with
 if isfield(sim, 'p8'), P.p8 = sim.p8; end
 fprintf('    per-seed analyses: %.0f s\n', toc(t1));
 end
@@ -9015,9 +9058,8 @@ function o = kd3_a3_seed(sim, S3)
 %   births (band x cycle), share inside per cycle n < t <= n + 1 (band x cycle),
 %   P7 counts / hits per ln S bin (0..10 by 0.5) and window, P6 quarters (band_thr20_w4,
 %   line_thr20_w4; by ln S and by r; P6_WIDTH-cycle windows with >= P6_MIN caustics).
-NS = S3.NSUB;  C = sim.Cf;  Tn = C * NS + 1;  W = S3.WIDTHS;  TH = S3.THRESHOLDS;
+C = sim.Cf;
 cs = kd3_caustics(sim, C);
-nc = numel(cs.t);
 ci = ceil(cs.t - 1e-9) - 1;
 okc = ci >= 0 & ci < C;
 idc = (cs.band(okc) - 1) * C + ci(okc) + 1;
@@ -9029,35 +9071,11 @@ W7 = S3.P7_WINDOWS;  nw7 = size(W7, 1);
 pw = S3.P6_WIDTH;
 W6 = [(0:pw:C - pw).', (pw:pw:C).'];
 defs = kd3_a3_defs(S3);
-i1 = find(S3.BAND_ROWS == 1, 1);
 o = struct('C', C, 'edges', edges, 'W7', W7, 'W6', W6, 'n_c', n_c, 'n_caustics', accumarray(cs.band, 1, [3 1]).');
 o.keys = {defs.key};
 for di = 1:numel(defs)
     df = defs(di);
-    wi = find(W == df.w, 1);  ti = find(abs(TH - df.thr) < 1e-9, 1);
-    hit = false(nc, 1);  bir = zeros(3, C);
-    for k = 1:3
-        m = cs.band == k;
-        if ~any(m), continue; end
-        if strcmp(df.kind, 'region')
-            switch df.src
-                case 'band', b = sim.br.band{ti, wi, k};
-                case 'line', b = sim.br.line{ti, wi, k};
-                otherwise,   b = sim.br.rows{S3.BAND_ROWS == sscanf(df.src, 'rows%d'), k};
-            end
-            hit(m) = kd3_in_branch(b.lab, cs.t(m), cs.x(m), df.w, NS);
-            if ~isempty(b.t0)
-                bir(k, :) = accumarray(min(floor(b.t0), C - 1) + 1, 1, [C 1]).';
-            end
-        else
-            switch df.src
-                case 'band', Hk = sim.tb.H{wi}{k};
-                case 'line', Hk = sim.tm.H{i1}{wi}{k};
-                otherwise,   Hk = sim.tm.H{S3.BAND_ROWS == sscanf(df.src, 'rows%d')}{wi}{k};
-            end
-            hit(m) = kd3_amount_at(Hk(1:Tn, :), cs.t(m), cs.x(m), df.w, NS) >= df.thr;
-        end
-    end
+    [hit, bir] = kd3_a3_hit(sim, S3, df, cs);          % factored out unchanged; A8 and A9 call it too
     d = struct('births', bir, 'inside', accumarray(cs.band, double(hit), [3 1]).');
     h_c = reshape(accumarray(idc, double(hit(okc)), [3 * C 1]), C, 3).';
     sh = h_c ./ n_c;  sh(n_c == 0) = NaN;
@@ -9089,6 +9107,41 @@ for di = 1:numel(defs)
         end
     end
     o.d.(df.key) = d;
+end
+end
+
+function [hit, bir] = kd3_a3_hit(sim, S3, df, cs)
+% A3's "inside a branch" for every caustic record cs (kd3_caustics, t <= FOLD_CYCLES) under
+% the branch definition df; the code kd3_a3_seed had inline, unchanged, so A3, A8 and A9 use
+% one rule. 'region': drafts/common.in_branch on the definition's label map (maps cut at
+% FOLD_CYCLES); 'peak': the amount next to the caustic >= thr at that moment.
+% bir: branch births per band and cycle (region definitions only).
+NS = S3.NSUB;  C = sim.Cf;  Tn = C * NS + 1;  W = S3.WIDTHS;  TH = S3.THRESHOLDS;
+i1 = find(S3.BAND_ROWS == 1, 1);
+nc = numel(cs.t);
+wi = find(W == df.w, 1);  ti = find(abs(TH - df.thr) < 1e-9, 1);
+hit = false(nc, 1);  bir = zeros(3, C);
+for k = 1:3
+    m = cs.band == k;
+    if ~any(m), continue; end
+    if strcmp(df.kind, 'region')
+        switch df.src
+            case 'band', b = sim.br.band{ti, wi, k};
+            case 'line', b = sim.br.line{ti, wi, k};
+            otherwise,   b = sim.br.rows{S3.BAND_ROWS == sscanf(df.src, 'rows%d'), k};
+        end
+        hit(m) = kd3_in_branch(b.lab, cs.t(m), cs.x(m), df.w, NS);
+        if ~isempty(b.t0)
+            bir(k, :) = accumarray(min(floor(b.t0), C - 1) + 1, 1, [C 1]).';
+        end
+    else
+        switch df.src
+            case 'band', Hk = sim.tb.H{wi}{k};
+            case 'line', Hk = sim.tm.H{i1}{wi}{k};
+            otherwise,   Hk = sim.tm.H{S3.BAND_ROWS == sscanf(df.src, 'rows%d')}{wi}{k};
+        end
+        hit(m) = kd3_amount_at(Hk(1:Tn, :), cs.t(m), cs.x(m), df.w, NS) >= df.thr;
+    end
 end
 end
 
@@ -9389,6 +9442,9 @@ M.a3 = kd3_sum_a3(Pm, S3);
 M.a5 = kd3_sum_a5(Pm, S3);
 M.a6a = kd3_sum_a6a(Pm, S3);
 M.a6b = kd3_sum_a6b(Pm, S3);
+M.a7 = kd3_sum_a7(Pm, S3);
+M.a8 = kd3_sum_a8(Pm, S3);
+M.a9 = kd3_sum_a9(Pm, S3);
 i8 = find(cellfun(@(p) isfield(p, 'p8'), Pm), 1);
 if ~isempty(i8), M.p8 = Pm{i8}.p8; M.p8.seed = Pm{i8}.seed; end
 % the reference subsets of the drafts (the check numbers were made on these seeds)
@@ -10212,7 +10268,21 @@ L = {'P1a_weak_stretch_decay', 'P1', @kd3_panel_P1a_weak_stretch_decay
      'A6b4_history_ratios', 'A6b', @kd3_panel_A6b4_history_ratios
      'A6b5_cuts_just_left', 'A6b', @kd3_panel_A6b5_cuts_just_left
      'A6b6_cuts_many_cycles', 'A6b', @kd3_panel_A6b6_cuts_many_cycles
-     'A6b7_cuts_came_back', 'A6b', @kd3_panel_A6b7_cuts_came_back};
+     'A6b7_cuts_came_back', 'A6b', @kd3_panel_A6b7_cuts_came_back
+     'A7a_life_vs_birth', 'A7', @kd3_panel_A7a_life_vs_birth
+     'A7b_survival_by_cohort', 'A7', @kd3_panel_A7b_survival_by_cohort
+     'A7c_long_chance_by_cohort', 'A7', @kd3_panel_A7c_long_chance_by_cohort
+     'A7d_long_share_by_cohort', 'A7', @kd3_panel_A7d_long_share_by_cohort
+     'A7e_life_vs_birth_stretch', 'A7', @kd3_panel_A7e_life_vs_birth_stretch
+     'A7f_by_threshold', 'A7', @kd3_panel_A7f_by_threshold
+     'A7g_merging_check', 'A7', @kd3_panel_A7g_merging_check
+     'A7h_life_vs_peak', 'A7', @kd3_panel_A7h_life_vs_peak
+     'A8a_branch_caustics_by_S', 'A8', @kd3_panel_A8a_branch_caustics_by_S
+     'A8b_all_caustics_by_S', 'A8', @kd3_panel_A8b_all_caustics_by_S
+     'A8c_enrichment', 'A8', @kd3_panel_A8c_enrichment
+     'A8d_by_definition', 'A8', @kd3_panel_A8d_by_definition
+     'A9a_halfway_by_window', 'A9', @kd3_panel_A9a_halfway_by_window
+     'A9b_rank_by_window', 'A9', @kd3_panel_A9b_rank_by_window};
 end
 
 % ---- small drawing helpers (explicit colours everywhere)
@@ -11525,6 +11595,1469 @@ end
 
 function T = kd3_panel_A6b7_cuts_came_back(ax, R, S3)
 T = kd3_a6b_cuts(ax, kd3_prim(R), S3, 3, 'A6b7');
+end
+
+% ===================================================================== A7-A9 (CLAUDE_CODE_A7_PROMPT.md)
+% A7  do long-lived branches form early, and does low stretch at birth predict a long life once
+%     birth time is accounted for (thick band, main width, all CYCLES; the single launched
+%     line over all CYCLES as a second source)
+% A8  of the caustics inside branches, the share from S <= 2, 2-10, 10-100, > 100, against the
+%     share among all caustics (the A3 unit and A3's own "inside", kd3_a3_hit)
+% A9  the halfway S of P7 as a rank: the share of all caustics of a window with S <= halfway S
+% Two paths, one code: the full run (kd3_per_seed and kd3_summarize_mode call the functions
+% below) and S3.EXTRA_FROM_RUNS = true (kd3_extra_from_runs: the saved run files; only the
+% single line's maps are made again, from kicks that are checked against the file first).
+
+function S3 = kd3_a7a9_defaults(S3)
+% the A7-A9 settings, with these defaults when the settings block predates them
+d = struct('EXTRA_FROM_RUNS', false, 'A7_COHORTS', [0 2; 2 6; 6 12; 12 24; 24 40], 'A7_LONG', [5 10 20], ...
+           'A7_BIRTH_WINDOW', 0.25, 'A7_LINE', true, 'A7_PEAK_BINS', [1.5 2 2.5 3 4 6 10 20 Inf], ...
+           'A8_CUTS', [2 10 100], 'A8_WINDOWS', [0 4; 4 8; 8 12; 12 16; 16 20; 20 24], ...
+           'A9_WINDOWS', [6 24; 12 15; 15 18; 18 21; 21 24]);
+f = fieldnames(d);
+for i = 1:numel(f)
+    if ~isfield(S3, f{i}), S3.(f{i}) = d.(f{i}); end
+end
+end
+
+% ------------------------------------------------------------------------- the from-runs path
+function R = kd3_extra_from_runs(S3)
+% A7-A9 from S3.FOLDER/runs/<mode>_seed<k>.mat, no new simulation: load what they need,
+% compute, add to stage3_results.mat (or write a minimal one), append the consistency checks,
+% draw only the A7, A8 and A9 figures.
+rd = fullfile(S3.FOLDER, 'runs');
+rfile = fullfile(S3.FOLDER, 'stage3_results.mat');
+minimal = ~isfile(rfile);
+if ~minimal
+    L = load(rfile, 'R');  R = L.R;  clear L
+    fprintf('A7-A9 from the saved runs, added to %s (results saved %s).\n', rfile, R.info.saved);
+    kd3_a7a9_same_settings(R.info.S3, S3, rfile);
+else
+    s3 = S3;  s3.PHYS = rmfield(s3.PHYS, 'cf_x');
+    R = struct('info', struct('S3', s3, 'saved', '', 'modes', {{}}), 'primary', '', 'm', struct());
+    fprintf('A7-A9 from the saved runs: %s not found, so a minimal one holding only A7-A9 is written.\n', rfile);
+end
+if ~isfield(R, 'm'), R.m = struct(); end
+nAdd = 0;
+for mi = 1:numel(S3.MODES)
+    mode = S3.MODES{mi};
+    Mo = [];
+    if isfield(R.m, mode), Mo = R.m.(mode); end
+    PS = {};
+    for s = S3.SEEDS(:).'
+        fn = fullfile(rd, sprintf('%s_seed%d.mat', mode, s));
+        if ~isfile(fn)
+            fprintf('    %s not found: skipped.\n', fn);
+            continue;
+        end
+        t1 = tic;
+        fprintf('\n--- %s, seed %d (from %s) ---\n', mode, s, fn);
+        sim = kd3_load_run(fn, S3);
+        P = struct('mode', mode, 'seed', sim.seed, 'C', sim.C, 'Ce', sim.Ce, 'Cf', sim.Cf, 'Cm', sim.Cm);
+        P.a7 = kd3_a7_seed(sim, S3);
+        P.a8 = kd3_a8_seed(sim, S3);
+        P.a9 = kd3_a9_seed(sim, S3);
+        P = kd3_a7a9_refs_saved(P, Mo, sim, S3);
+        PS{end + 1} = P; %#ok<AGROW>
+        fprintf('    A7-A9 for %s seed %d: %.0f s\n', mode, s, toc(t1));
+        clear sim
+    end
+    if isempty(PS)
+        fprintf('    no run file of %s: nothing added for it.\n', mode);
+        continue;
+    end
+    [~, o] = sort(cellfun(@(p) p.seed, PS));
+    PS = PS(o);
+    if isempty(Mo)
+        R.m.(mode) = struct('mode', mode, 'seeds', cellfun(@(p) p.seed, PS), 'C', PS{1}.C);
+        R.info.modes{end + 1} = mode;
+    end
+    fprintf('\nSummarizing A7-A9 for %s ...\n', mode);
+    R.m.(mode).a7 = kd3_sum_a7(PS, S3);
+    R.m.(mode).a8 = kd3_sum_a8(PS, S3);
+    R.m.(mode).a9 = kd3_sum_a9(PS, S3);
+    nAdd = nAdd + 1;
+end
+if nAdd == 0, error('Stage 3: no run file in %s for S3.MODES x S3.SEEDS; A7-A9 need a finished full run.', rd); end
+if isempty(R.primary), R.primary = R.info.modes{1}; end
+K = kd3_checks_empty();
+if isfield(R, 'checks') && ~isempty(R.checks)
+    K = R.checks(~strcmp({R.checks.source}, 'A7-A9 consistency'));    % earlier A7-A9 rows are replaced
+end
+R.checks = kd3_checks_a7a9(K, R, S3, true);
+R.info.saved_a7a9 = datestr(now, 'yyyy-mm-dd HH:MM'); %#ok<TNOW1,DATST>
+if minimal, R.info.saved = R.info.saved_a7a9; end
+save(rfile, 'R', '-v7.3');
+d = dir(rfile);
+fprintf('Results: %s (%.1f MB).\n', rfile, d.bytes / 2^20);
+kd3_print_checks(R.checks);
+kd3_write_checks(R.checks, fullfile(S3.FOLDER, 'checks_stage3.csv'));
+S3f = S3;
+pre = {'A7', 'A8', 'A9'};
+if iscell(S3.FIGS) || ~strcmpi(S3.FIGS, 'all')
+    u = cellstr(S3.FIGS);
+    u = u(cellfun(@(p) any(strncmp(p, pre, 2)), u));
+    if ~isempty(u), pre = u; end
+end
+S3f.FIGS = pre;
+kd3_figures(R, S3f);
+if minimal
+    fprintf(['stage3_results.mat holds only A7-A9: redraw it with S3.REPLOT_ONLY = true and ' ...
+             'S3.FIGS = {''A7'', ''A8'', ''A9''}.\n']);
+end
+end
+
+function K = kd3_checks_empty()
+K = struct('id', {}, 'what', {}, 'kind', {}, 'expected', {}, 'tol', {}, 'got', {}, 'status', {}, ...
+           'source', {}, 'note', {});
+end
+
+function kd3_a7a9_same_settings(old, S3, rfile)
+% the settings that shaped the saved runs must be the ones the settings block has now
+f = {'NSUB', 'WIDTHS', 'THRESHOLDS', 'MINLIFE', 'FOLD_CYCLES', 'CAUSTIC_EVERY', 'MINPX', 'DX', 'DY', ...
+     'CYCLES', 'CAUSTIC_CYCLES', 'BAND_ROWS'};
+bad = {};
+for i = 1:numel(f)
+    if isfield(old, f{i}) && isfield(S3, f{i}) && ~isequal(old.(f{i}), S3.(f{i}))
+        bad{end + 1} = f{i}; %#ok<AGROW>
+    end
+end
+if ~isempty(bad)
+    error('Stage 3: S3.%s differ from the full run saved in %s; set them back before S3.EXTRA_FROM_RUNS.', ...
+          strjoin(bad, ', S3.'), rfile);
+end
+end
+
+function sim = kd3_load_run(fn, S3)
+% The variables A7-A9 need from one run file (saved with save(fn, '-struct', 'run')); singles
+% back to double where arithmetic needs it. With S3.A7_LINE the kicks are made again exactly
+% as kd3_simulate makes them, checked against the file (the kick check), and the single
+% line's maps over all CYCLES are built from them.
+v = {'mode', 'seed', 'C', 'Ce', 'Cf', 'Cm', 'nsub', 'br', 'ex', 'tb'};
+L = load(fn, v{:});
+miss = v(~isfield(L, v));
+if ~isempty(miss), error('Stage 3: %s has no %s (not a full-run file?).', fn, strjoin(miss, ', ')); end
+sim = struct('mode', char(L.mode), 'seed', double(L.seed), 'C', double(L.C), 'Ce', double(L.Ce), ...
+             'Cf', double(L.Cf), 'Cm', double(L.Cm), 'nsub', double(L.nsub), 'is_check', false);
+TH = S3.THRESHOLDS;  W = S3.WIDTHS;
+if sim.nsub ~= S3.NSUB || ~isequal(size(L.br.full), [numel(TH) 3]) || ~isequal(size(L.br.band), [numel(TH) numel(W) 3]) ...
+        || numel(L.tb.H) ~= numel(W)
+    error('Stage 3: %s was made with other S3.NSUB / THRESHOLDS / WIDTHS than the settings block has now.', fn);
+end
+sim.br = kd3_br_double(L.br, sim.nsub);
+sim.ex = L.ex;
+for k = 1:numel(sim.ex)
+    for f = {'rec', 'raw', 'cln', 'len', 'break_at'}
+        sim.ex(k).(f{1}) = double(sim.ex(k).(f{1}));
+    end
+end
+sim.tb = L.tb;
+clear L
+if ~S3.A7_LINE, return; end
+ph = S3.PHYS;
+Ck = max([sim.C, S3.KAPPA_KICKS, S3.P8.CYCLE]);              % the same call as kd3_simulate
+rs0 = rng;
+kk = s2_kicks(sim.mode, sim.seed, Ck, ph.K, ph.cf_x, ph.K_STD, ph.Tau, ph.cols, ph.nJit);
+rng(rs0);
+e = kd3_exact_line(kk, ph.bands(1).yc, 4, S3, ph, struct('rec', false, 'cusps', 0, 'fine', 0, 'lag', 0));
+if ~isequaln(e.raw(1:5), sim.ex(1).raw(1:5))
+    error(['Stage 3: the kicks made now are not the kicks of %s: red centre line, raw caustic counts at the ' ...
+           'end of cycles 0-4 are %s now and %s in the file. Compare S3.PHYS (K, K_STD, nJit), ' ...
+           'S3.KAPPA_KICKS and S3.P8.CYCLE with the full run.'], fn, mat2str(e.raw(1:5)), mat2str(sim.ex(1).raw(1:5)));
+end
+fprintf('    kick check passed (red centre line, raw caustic counts at cycles 0-4: %s)\n', mat2str(e.raw(1:5)));
+t1 = tic;
+sim.a7line = kd3_a7_line_maps(kk, sim.C, S3, ph);
+fprintf('    A7 single lines (main width, %d cycles): %.0f s\n', sim.C, toc(t1));
+end
+
+function br = kd3_br_double(br, NS)
+% branch structs from a run file: t0 / t1 back to the exact doubles (moment / NSUB)
+for f = {'band', 'line', 'rows', 'full'}
+    if ~isfield(br, f{1}), continue; end
+    c = br.(f{1});
+    for i = 1:numel(c)
+        if isstruct(c{i}) && isfield(c{i}, 't0')
+            c{i}.t0 = round(double(c{i}.t0) * NS) / NS;
+            c{i}.t1 = round(double(c{i}.t1) * NS) / NS;
+        end
+    end
+    br.(f{1}) = c;
+end
+end
+
+function P = kd3_a7a9_refs(P)
+% full run: A5's branch count and A3's inside totals, kept for the A7-A9 consistency checks
+P.a7.ref_nbr = P.a5.nbr;
+P.a8.ref_inside = NaN(1, numel(P.a8.keys));
+for j = 1:numel(P.a8.keys)
+    if isfield(P.a3.d, P.a8.keys{j}), P.a8.ref_inside(j) = sum(P.a3.d.(P.a8.keys{j}).inside); end
+end
+end
+
+function P = kd3_a7a9_refs_saved(P, Mo, sim, S3)
+% from-runs path: the numbers checks 1 and 4 compare with, read from the loaded results
+% (NaN when they are not there). A5's branch count only if a run of this version kept it
+% (a7.ref_nbr); A3's inside totals = A3's share inside per band and cycle times the caustic
+% counts per band and cycle of the run file (the same records A3 counted).
+P.a7.ref_nbr = NaN(1, numel(S3.THRESHOLDS));
+P.a8.ref_inside = NaN(1, numel(P.a8.keys));
+if isempty(Mo), return; end
+if isfield(Mo, 'a7') && isfield(Mo.a7, 'ref_nbr')
+    i = find(Mo.a7.seeds == P.seed, 1);
+    if ~isempty(i) && size(Mo.a7.ref_nbr, 2) == numel(S3.THRESHOLDS), P.a7.ref_nbr = Mo.a7.ref_nbr(i, :); end
+end
+if ~isfield(Mo, 'a3') || isempty(Mo.a3) || ~isfield(Mo.a3, 'd'), return; end
+i = find(Mo.a3.seeds == P.seed, 1);
+if isempty(i), return; end
+C = sim.Cf;
+cs = kd3_caustics(sim, C);
+ci = ceil(cs.t - 1e-9) - 1;
+ok = ci >= 0 & ci < C;
+n_c = reshape(accumarray((cs.band(ok) - 1) * C + ci(ok) + 1, 1, [3 * C 1]), C, 3).';
+for j = 1:numel(P.a8.keys)
+    if ~isfield(Mo.a3.d, P.a8.keys{j}), continue; end
+    sh = Mo.a3.d.(P.a8.keys{j}).share;
+    if size(sh, 1) < 3 * i || size(sh, 2) ~= C, continue; end
+    sh = sh(3 * (i - 1) + (1:3), :);
+    sh(n_c == 0) = 0;
+    P.a8.ref_inside(j) = sum(round(sh(:) .* n_c(:)));
+end
+end
+
+% ------------------------------------------------------------------------- A7 per seed
+function L = kd3_a7_line_maps(kk, C, S3, ph)
+% A7 second source: the single launched line of each band (LINE_DENS points per px, main
+% width) over all CYCLES (kd3_thin_maps with BAND_ROWS = 1, Cm = C) and its branch labels at
+% every threshold (kd3_find_branches, MINLIFE as the thick band).
+S3l = S3;  S3l.BAND_ROWS = 1;  S3l.WIDTHS = kd3_main_width(S3);
+TM = kd3_thin_maps(kk, C, S3l, ph);
+L = struct('H', {TM.H{1}{1}}, 'br', {cell(numel(S3.THRESHOLDS), 3)}, 'C', C, 'w', S3l.WIDTHS, 'dens', TM.dens(1));
+for k = 1:3
+    for ti = 1:numel(S3.THRESHOLDS)
+        L.br{ti, k} = kd3_branch_struct(L.H{k}, S3.THRESHOLDS(ti), S3.MINLIFE, S3.NSUB);
+    end
+end
+end
+
+function o = kd3_a7_seed(sim, S3)
+% A7 per seed: one row per kept branch of the thick band (sim.br.full: main width, every
+% threshold, all CYCLES) and, when the single line's maps are there, of the single line
+o = struct('band', kd3_a7_table(sim, S3, 'band'), 'line', []);
+if isfield(sim, 'a7line') && ~isempty(sim.a7line)
+    o.line = kd3_a7_table(sim, S3, 'line');
+end
+end
+
+function f = kd3_a7_fields()
+f = {'band', 'seed', 'thr', 't0', 't1', 'born', 'life', 'censored', 'peak', 'n_origins', ...
+     'lnS_birth_min', 'lnS_birth_med', 'r_birth_med', 'n_caus_birth'};
+end
+
+function A = kd3_a7_table(sim, S3, src)
+% The branch table of one source ('band' or 'line'), one row per label id:
+%   band, seed, thr; t0, t1 (first and last moment, cycles); born = floor(t0); life = t1 - t0;
+%   censored = alive at the end of the run (t1 >= C); peak = the largest amount over the
+%   branch's label pixels in its own map; n_origins (kd3_a7_origins); the stretch at birth
+%   from the exact centre line's caustics (kd3_a7_birth).
+NS = sim.nsub;  C = sim.C;  TH = S3.THRESHOLDS;
+w = kd3_main_width(S3);  wim = find(S3.WIDTHS == w, 1);
+f = kd3_a7_fields();
+blk = cell(numel(TH), 3);
+for ti = 1:numel(TH)
+    for k = 1:3
+        if strcmp(src, 'band')
+            b = sim.br.full{ti, k};  Hm = sim.tb.H{wim}{k};
+        else
+            b = sim.a7line.br{ti, k};  Hm = sim.a7line.H{k};
+        end
+        n = numel(b.t0);
+        t0 = round(double(b.t0(:)) * NS) / NS;  t1 = round(double(b.t1(:)) * NS) / NS;
+        pos = b.lab > 0;
+        peak = zeros(0, 1);
+        if n > 0, peak = accumarray(double(b.lab(pos)), double(Hm(pos)), [n 1], @max, NaN); end
+        [mn, md, rm, nc] = kd3_a7_birth(sim.ex(k), b.lab, t0, w, NS, sim.Cm, S3.A7_BIRTH_WINDOW);
+        z = ones(n, 1);
+        blk{ti, k} = struct('band', k * z, 'seed', sim.seed * z, 'thr', TH(ti) * z, 't0', t0, 't1', t1, ...
+                            'born', floor(t0), 'life', (round(t1 * NS) - round(t0 * NS)) / NS, ...
+                            'censored', t1 >= C - 1e-9, 'peak', peak, 'n_origins', kd3_a7_origins(b.lab, n), ...
+                            'lnS_birth_min', mn, 'lnS_birth_med', md, 'r_birth_med', rm, 'n_caus_birth', nc);
+    end
+end
+A = struct('source', src);
+for i = 1:numel(f)
+    c = cellfun(@(s) s.(f{i}), blk(:), 'UniformOutput', false);
+    A.(f{i}) = vertcat(c{:});
+end
+end
+
+function no = kd3_a7_origins(lab, n)
+% Separate starts inside each label id: a run of strips at one moment (x periodic) carrying
+% the id that touches no strip of the same id at the moment before, within +-1 strip (the
+% touching rule of kd3_find_branches). The first moment of a branch always counts.
+[T, nb] = size(lab);
+no = zeros(n, 1);
+if n == 0, return; end
+pc = zeros(nb, 1);
+for t = 1:T
+    vc = double(lab(t, :)).';
+    if any(vc)
+        [st, ln] = kd3_runs_of(vc);
+        id = vc(st);
+        tch = vc > 0 & ((pc == vc) | (circshift(pc, 1) == vc) | (circshift(pc, -1) == vc));
+        sh = st(1) - 1;
+        rid = repelem((1:numel(st)).', ln);
+        has = accumarray(rid, double(circshift(tch, -sh)), [numel(st) 1], @max) > 0;
+        org = id > 0 & ~has;
+        if any(org), no = no + accumarray(id(org), 1, [n 1]); end
+    end
+    pc = vc;
+end
+end
+
+function [mn, md, rm, nc] = kd3_a7_birth(e, lab, t0, w, NS, Cm, win)
+% Stretch at birth of each branch: the exact centre line's caustic records (t, x, ln S, r)
+% with t0 <= t <= t0 + win whose moment and strip carry the branch's id (its own strip
+% first, then the strip to the left, then to the right). NaN when there is no such record,
+% when t0 > Cm (no records), or when the piece budget broke before t0.
+n = numel(t0);
+mn = NaN(n, 1);  md = mn;  rm = mn;  nc = mn;
+rec = double(e.rec);
+if n == 0 || isempty(rec), return; end
+[T, nb] = size(lab);
+ti = min(max(round(rec(:, 1) * NS), 0), T - 1) + 1;
+xb = mod(floor(rec(:, 2) / w), nb);
+id = zeros(size(ti));
+for dx = [0 -1 1]
+    f = find(id == 0);
+    if isempty(f), break; end
+    id(f) = double(lab(sub2ind([T nb], ti(f), mod(xb(f) + dx, nb) + 1)));
+end
+last = Cm;
+if isfinite(e.break_at), last = min(last, double(e.break_at) - 1); end
+k = find(id > 0);
+j = id(k);
+tt = rec(k, 1);
+ok = tt >= t0(j) - 1e-9 & tt <= t0(j) + win + 1e-9 & t0(j) <= last + 1e-9;
+if ~any(ok), return; end
+j = j(ok);  k = k(ok);
+mn = accumarray(j, rec(k, 3), [n 1], @min, NaN);
+md = accumarray(j, rec(k, 3), [n 1], @median, NaN);
+rm = accumarray(j, rec(k, 4), [n 1], @median, NaN);
+nc = accumarray(j, 1, [n 1], @sum, NaN);
+end
+
+% ------------------------------------------------------------------------- A8, A9 per seed
+function [D, keys, miss] = kd3_defs_by_key(S3, want)
+% the A3 definitions named in want that this run has (line definitions need BAND_ROWS with 1)
+AD = kd3_a3_defs(S3);  ak = {AD.key};
+hasLine = any(S3.BAND_ROWS == 1);
+D = AD([]);  keys = {};  miss = {};
+for i = 1:numel(want)
+    j = find(strcmp(ak, want{i}), 1);
+    if isempty(j) || (strcmp(AD(j).src, 'line') && ~hasLine)
+        miss{end + 1} = want{i}; %#ok<AGROW>
+    else
+        D(end + 1) = AD(j); %#ok<AGROW>
+        keys{end + 1} = want{i}; %#ok<AGROW>
+    end
+end
+end
+
+function o = kd3_a8_seed(sim, S3)
+% A8 per seed: the A3 unit (every caustic record of the exact centre lines with
+% t <= FOLD_CYCLES) and A3's own "inside" (kd3_a3_hit) for four definitions. Per band,
+% window (a < t <= b) and S group (S3.A8_CUTS: S <= c1, c1 < S <= c2, ..., S > c_end):
+% n_all = caustic records, n_hit = those inside a branch.
+[D, keys, miss] = kd3_defs_by_key(S3, {'band_thr20_w4', 'line_thr20_w4', 'band_thr15_w4', 'band_thr30_w4'});
+cs = kd3_caustics(sim, sim.Cf);
+cuts = S3.A8_CUTS;  nG = numel(cuts) + 1;
+g = kd3_searchsorted(log(cuts(:)), cs.lnS, 'left') + 1;      % S <= cuts(1) -> 1, ..., S > cuts(end) -> nG
+W = S3.A8_WINDOWS;  nW = size(W, 1);
+o = struct('keys', {keys}, 'missing', {miss}, 'cuts', cuts, 'W', W, 'n_all', zeros(3, nW, nG), ...
+           'n_hit', zeros(numel(D), 3, nW, nG));
+sel = cell(3, nW);
+for k = 1:3
+    for j = 1:nW
+        sel{k, j} = cs.band == k & cs.t > W(j, 1) & cs.t <= W(j, 2);
+        o.n_all(k, j, :) = reshape(accumarray(g(sel{k, j}), 1, [nG 1]), 1, 1, nG);
+    end
+end
+for di = 1:numel(D)
+    hit = double(kd3_a3_hit(sim, S3, D(di), cs));
+    for k = 1:3
+        for j = 1:nW
+            o.n_hit(di, k, j, :) = reshape(accumarray(g(sel{k, j}), hit(sel{k, j}), [nG 1]), 1, 1, 1, nG);
+        end
+    end
+end
+end
+
+function o = kd3_a9_seed(sim, S3)
+% A9 per seed, for six definitions and every window of S3.A9_WINDOWS (a < t <= b): counts
+% and hits per ln S bin (edges 0:0.5:10, as P7; bands pooled) and a fine histogram of every
+% caustic's ln S (edges 0:0.05:14; above 14 counted in 'over').
+[D, keys, miss] = kd3_defs_by_key(S3, {'band_thr15_w4', 'band_thr20_w4', 'band_thr30_w4', ...
+                                       'line_thr20_w2', 'line_thr20_w4', 'line_thr20_w8'});
+cs = kd3_caustics(sim, sim.Cf);
+edges = 0:0.5:10;  nb = numel(edges) - 1;
+i7 = kd3_digitize(edges, cs.lnS) - 1;
+ok7 = i7 >= 0 & i7 < nb;
+fe = 0:0.05:14;  nf = numel(fe) - 1;
+fi = max(kd3_digitize(fe, cs.lnS) - 1, 0);
+W = S3.A9_WINDOWS;  nW = size(W, 1);
+o = struct('keys', {keys}, 'missing', {miss}, 'W', W, 'edges', edges, 'fedges', fe, 'n', zeros(nW, nb), ...
+           'h', zeros(numel(D), nW, nb), 'fine', zeros(nW, nf), 'n_all', zeros(nW, 1), 'over', zeros(nW, 1));
+sw = cell(1, nW);
+for j = 1:nW
+    sw{j} = cs.t > W(j, 1) & cs.t <= W(j, 2);
+    s = sw{j} & ok7;
+    o.n(j, :) = accumarray(i7(s) + 1, 1, [nb 1]).';
+    s = sw{j} & fi < nf;
+    o.fine(j, :) = accumarray(fi(s) + 1, 1, [nf 1]).';
+    o.n_all(j) = nnz(sw{j});
+    o.over(j) = nnz(sw{j} & fi >= nf);
+end
+for di = 1:numel(D)
+    hit = double(kd3_a3_hit(sim, S3, D(di), cs));
+    for j = 1:nW
+        s = sw{j} & ok7;
+        o.h(di, j, :) = reshape(accumarray(i7(s) + 1, hit(s), [nb 1]), 1, 1, nb);
+    end
+end
+end
+
+% ------------------------------------------------------------------------- A7 summary
+function o = kd3_sum_a7(Pm, S3)
+% A7 over the seeds: tables pooled; per source, threshold and set (all / single-origin):
+% Kaplan-Meier medians and survival, long-lived chances and shares, stretch at birth, life
+% against peak brightness. Spread: bootstrap over seeds (S3.N_BOOT resamples on stream
+% mt19937ar seed 2, one resample shared by every quantity), or mean +- sd of per-seed values
+% for the Spearman correlations.
+ns = numel(Pm);  TH = S3.THRESHOLDS;  NS = S3.NSUB;  p1 = Pm{1};
+o = struct('seeds', cellfun(@(p) p.seed, Pm), 'thr', TH, 'C', p1.C, 'Ce', p1.Ce, 'nsub', NS, ...
+           'minlife', S3.MINLIFE, 'cohorts', S3.A7_COHORTS, 'long', S3.A7_LONG, ...
+           'birth_window', S3.A7_BIRTH_WINDOW, 'peak_bins', S3.A7_PEAK_BINS, 'ages', (0:40 * NS) / NS, ...
+           'n_boot', S3.N_BOOT);
+rs = RandStream('mt19937ar', 'Seed', 2);
+J = randi(rs, ns, ns, S3.N_BOOT);                   % one resample of the seeds per column
+tb = cellfun(@(p) p.a7.band, Pm, 'UniformOutput', false);
+o.tab_band = kd3_a7_pool(tb);
+o.band = kd3_a7_stats(tb, o, J);
+o.tab_line = [];  o.line = [];
+if all(cellfun(@(p) ~isempty(p.a7.line), Pm))
+    tl = cellfun(@(p) p.a7.line, Pm, 'UniformOutput', false);
+    o.tab_line = kd3_a7_pool(tl);
+    o.line = kd3_a7_stats(tl, o, J);
+end
+% for the consistency checks: rows per seed and threshold, alive at every mid-cycle
+o.count = zeros(ns, numel(TH));  o.alive = zeros(ns, numel(TH), o.C);
+for i = 1:ns
+    t = tb{i};
+    for ti = 1:numel(TH)
+        m = abs(t.thr - TH(ti)) < 1e-9;
+        a0 = t.t0(m);  a1 = t.t1(m);
+        o.count(i, ti) = nnz(m);
+        o.alive(i, ti, :) = reshape(arrayfun(@(c) nnz(a0 <= c + 0.5 & a1 >= c + 0.5), 0:o.C - 1), 1, 1, []);
+    end
+end
+o.ref_nbr = cell2mat(cellfun(@(p) p.a7.ref_nbr(:).', Pm(:), 'UniformOutput', false));
+lf = o.tab_band.life;
+if ~isempty(o.tab_line), lf = [lf; o.tab_line.life]; end
+o.n_rows = numel(lf);
+o.n_short = nnz(lf < S3.MINLIFE - 1e-9);
+end
+
+function r = kd3_a7_pool(tabs)
+% per-seed tables (cell) -> one table
+f = kd3_a7_fields();
+r = struct();
+for i = 1:numel(f)
+    c = cellfun(@(t) t.(f{i})(:), tabs(:), 'UniformOutput', false);
+    r.(f{i}) = vertcat(c{:});
+end
+end
+
+function r = kd3_a7_rows(t, m)
+f = kd3_a7_fields();
+r = struct();
+for i = 1:numel(f), r.(f{i}) = t.(f{i})(m); end
+end
+
+function s = kd3_a7_stats(tabs, o, J)
+% every A7 number of one source, per threshold, for all branches and single-origin ones
+TH = o.thr;
+s = struct('all', {cell(1, numel(TH))}, 'single', {cell(1, numel(TH))});
+for ti = 1:numel(TH)
+    for sub = {'all', 'single'}
+        T = cell(size(tabs));
+        for i = 1:numel(tabs)
+            m = abs(tabs{i}.thr - TH(ti)) < 1e-9;
+            if strcmp(sub{1}, 'single'), m = m & tabs{i}.n_origins == 1; end
+            T{i} = kd3_a7_rows(tabs{i}, m);
+        end
+        s.(sub{1}){ti} = kd3_a7_set(T, o, J);
+    end
+end
+end
+
+function q = kd3_a7_set(T, o, J)
+% (a)-(e) and (g) of one set of branches (T: per-seed tables), with 95% bootstrap intervals
+% over seeds (J: one resample of the seeds per column; NaN replicates are left out)
+ns = numel(T);  CO = o.cohorts;  nco = size(CO, 1);  Ls = o.long;  nL = numel(Ls);
+nb = size(J, 2);  na = numel(o.ages);  npk = numel(o.peak_bins) - 1;
+P = kd3_a7_pool(T);
+q = struct('n', numel(P.life), 'n_seed', cellfun(@(t) numel(t.life), T));
+q.n_coh = kd3_a7_counts(P, CO);
+q.med = kd3_a7_medians(P, CO);                                 % (a) pooled
+q.med_seed = NaN(ns, nco);
+for i = 1:ns, q.med_seed(i, :) = kd3_a7_medians(T{i}, CO); end
+q.surv = kd3_a7_surv(P, CO, o.ages);                           % (b)
+[q.plong, q.sh_long, q.sh_elig, q.n_elig, q.n_long] = kd3_a7_long(P, CO, Ls, o.C);   % (c), (d)
+q.plong_seed = NaN(ns, nL, nco);
+for i = 1:ns, q.plong_seed(i, :, :) = reshape(kd3_a7_long(T{i}, CO, Ls, o.C), 1, nL, nco); end
+[r, rin, nr] = kd3_a7_rho(P, CO, o.Ce);                        % (e)
+q.rho = r;  q.rho_in = rin;  q.n_rho = nr;
+q.rho_seed = NaN(1, ns);  q.rho_in_seed = q.rho_seed;  q.n_rho_seed = q.rho_seed;
+for i = 1:ns
+    [r, rin, nr] = kd3_a7_rho(T{i}, CO, o.Ce);
+    q.rho_seed(i) = r;  q.rho_in_seed(i) = rin;  q.n_rho_seed(i) = nr;
+end
+[q.peak_med, q.peak_n] = kd3_a7_peak(P, o.peak_bins);         % (g)
+bm = NaN(nb, nco);  bs = NaN(nb, nco, na);  bp = NaN(nb, nL, nco);  bl = bp;  bk = NaN(nb, npk);
+for b = 1:nb
+    Pb = kd3_a7_pool(T(J(:, b)));
+    bm(b, :) = kd3_a7_medians(Pb, CO);
+    bs(b, :, :) = reshape(kd3_a7_surv(Pb, CO, o.ages), 1, nco, na);
+    [pl, shl] = kd3_a7_long(Pb, CO, Ls, o.C);
+    bp(b, :, :) = reshape(pl, 1, nL, nco);
+    bl(b, :, :) = reshape(shl, 1, nL, nco);
+    bk(b, :) = kd3_a7_peak(Pb, o.peak_bins);
+end
+[q.med_lo, q.med_hi] = kd3_ci(bm);
+q.surv_lo = NaN(nco, na);  q.surv_hi = q.surv_lo;
+for c = 1:nco
+    [lo, hi] = kd3_ci(reshape(bs(:, c, :), nb, na));
+    q.surv_lo(c, :) = lo;  q.surv_hi(c, :) = hi;
+end
+[lo, hi] = kd3_ci(reshape(bp, nb, []));
+q.plong_lo = reshape(lo, nL, nco);  q.plong_hi = reshape(hi, nL, nco);
+[lo, hi] = kd3_ci(reshape(bl, nb, []));
+q.sh_long_lo = reshape(lo, nL, nco);  q.sh_long_hi = reshape(hi, nL, nco);
+[q.peak_lo, q.peak_hi] = kd3_ci(bk);
+end
+
+function [lo, hi] = kd3_ci(X)
+% 2.5% and 97.5% of each column of X (bootstrap replicates in rows), NaN left out
+nc = size(X, 2);  lo = NaN(1, nc);  hi = lo;
+for j = 1:nc
+    q = kd3_quantile(X(:, j), [0.025 0.975]);
+    lo(j) = q(1);  hi(j) = q(2);
+end
+end
+
+function coh = kd3_a7_cohort(born, CO)
+% birth cohort of each branch: c when CO(c, 1) <= born < CO(c, 2), else 0
+coh = zeros(size(born));
+for c = 1:size(CO, 1), coh(born >= CO(c, 1) & born < CO(c, 2)) = c; end
+end
+
+function n = kd3_a7_counts(P, CO)
+coh = kd3_a7_cohort(P.born, CO);
+n = arrayfun(@(c) nnz(coh == c), 1:size(CO, 1));
+end
+
+function [u, f] = kd3_km_core(life, cens)
+% Kaplan-Meier: the distinct lives u (sorted) and the survival just after each, f; a
+% censored branch stays at risk up to and including its last age
+life = life(:);  cens = logical(cens(:));
+[u, ~, g] = unique(life);
+d = accumarray(g, double(~cens), [numel(u) 1]);
+c = accumarray(g, 1, [numel(u) 1]);
+nr = flipud(cumsum(flipud(c)));
+f = cumprod(1 - d ./ nr);
+end
+
+function S = kd3_km(life, cens, ages)
+% Kaplan-Meier survival on the age grid; NaN beyond the longest life seen and without data
+S = NaN(1, numel(ages));
+if isempty(life), return; end
+[u, f] = kd3_km_core(life, cens);
+k = kd3_searchsorted(u, ages, 'right');
+S = ones(1, numel(ages));
+S(k > 0) = f(k(k > 0));
+S(ages > u(end) + 1e-9) = NaN;
+end
+
+function m = kd3_km_median(life, cens)
+% Kaplan-Meier median: the first life at which survival is <= 1/2 (NaN if it never is)
+m = NaN;
+if isempty(life), return; end
+[u, f] = kd3_km_core(life, cens);
+j = find(f <= 0.5, 1);
+if ~isempty(j), m = u(j); end
+end
+
+function m = kd3_a7_medians(P, CO)
+coh = kd3_a7_cohort(P.born, CO);
+m = NaN(1, size(CO, 1));
+for c = 1:size(CO, 1)
+    k = coh == c;
+    m(c) = kd3_km_median(P.life(k), P.censored(k));
+end
+end
+
+function S = kd3_a7_surv(P, CO, ages)
+coh = kd3_a7_cohort(P.born, CO);
+S = NaN(size(CO, 1), numel(ages));
+for c = 1:size(CO, 1)
+    k = coh == c;
+    S(c, :) = kd3_km(P.life(k), P.censored(k), ages);
+end
+end
+
+function [pl, shL, shE, nE, nLg] = kd3_a7_long(P, CO, Ls, C)
+% For each cutoff L: eligible = born at t0 <= C - L (a life of L fits in the run); long =
+% life >= L (a censored branch with life >= L counts). pl = P(long | cohort) among eligible;
+% shL = share of the long-lived eligible branches born in each cohort; shE = share of all
+% eligible branches born in each cohort (both over the branches that fall in a cohort).
+nL = numel(Ls);  nco = size(CO, 1);
+coh = kd3_a7_cohort(P.born, CO);
+pl = NaN(nL, nco);  shL = pl;  shE = pl;  nE = zeros(nL, nco);  nLg = nE;
+for li = 1:nL
+    el = P.t0 <= C - Ls(li) + 1e-9;
+    lg = el & P.life >= Ls(li) - 1e-9;
+    for c = 1:nco
+        nE(li, c) = nnz(el & coh == c);
+        nLg(li, c) = nnz(lg & coh == c);
+    end
+    ok = nE(li, :) > 0;
+    pl(li, ok) = nLg(li, ok) ./ nE(li, ok);
+    if sum(nLg(li, :)) > 0, shL(li, :) = nLg(li, :) / sum(nLg(li, :)); end
+    if sum(nE(li, :)) > 0, shE(li, :) = nE(li, :) / sum(nE(li, :)); end
+end
+end
+
+function [r, rin, n] = kd3_a7_rho(P, CO, Ce)
+% (e) Spearman of ln S at birth (median) against life: branches born at t0 <= Ce with a
+% finite ln S at birth, not censored. rin: inside each cohort (3+ branches), then averaged
+% over the cohorts weighted by their counts.
+m = P.t0 <= Ce + 1e-9 & isfinite(P.lnS_birth_med) & ~P.censored;
+x = P.lnS_birth_med(m);  y = P.life(m);  n = numel(x);
+r = kd3_spearman(x, y);
+coh = kd3_a7_cohort(P.born(m), CO);
+num = 0;  den = 0;
+for c = 1:size(CO, 1)
+    k = coh == c;
+    if nnz(k) < 3, continue; end
+    rc = kd3_spearman(x(k), y(k));
+    if isfinite(rc), num = num + nnz(k) * rc;  den = den + nnz(k); end
+end
+rin = NaN;
+if den > 0, rin = num / den; end
+end
+
+function [med, n] = kd3_a7_peak(P, bins)
+% (g) Kaplan-Meier median life per peak-brightness bin [bins(j), bins(j + 1))
+nb = numel(bins) - 1;
+med = NaN(1, nb);  n = zeros(1, nb);
+for j = 1:nb
+    k = P.peak >= bins(j) & P.peak < bins(j + 1);
+    n(j) = nnz(k);
+    med(j) = kd3_km_median(P.life(k), P.censored(k));
+end
+end
+
+% ------------------------------------------------------------------------- A8, A9 summaries
+function o = kd3_sum_a8(Pm, ~)
+% A8 pooled over band x seed (the units); spread = sd over the units of each unit's own share
+a = kd3_cat(Pm, @(p) p.a8);
+ns = numel(a);  nd = numel(a(1).keys);  W = a(1).W;  nW = size(W, 1);  nG = numel(a(1).cuts) + 1;  nu = 3 * ns;
+o = struct('keys', {a(1).keys}, 'missing', {a(1).missing}, 'cuts', a(1).cuts, 'W', W, 'Cf', Pm{1}.Cf, ...
+           'seeds', cellfun(@(p) p.seed, Pm), 'units', nu);
+NA = zeros(nu, nW, nG);  NH = zeros(nd, nu, nW, nG);
+for i = 1:ns
+    u = 3 * (i - 1) + (1:3);
+    NA(u, :, :) = a(i).n_all;
+    if nd > 0, NH(:, u, :, :) = a(i).n_hit; end
+end
+o.n_all = NA;  o.n_hit = NH;
+ta = sum(NA, 1);
+o.share_all = reshape(ta ./ sum(ta, 3), nW, nG);
+o.share_all_u = NA ./ sum(NA, 3);
+o.share_hit = NaN(nd, nW, nG);  o.share_hit_sd = o.share_hit;  o.enrich = o.share_hit;  o.enrich_sd = o.share_hit;
+o.share_hit_u = NaN(nd, nu, nW, nG);
+for d = 1:nd
+    H = reshape(NH(d, :, :, :), nu, nW, nG);
+    th = sum(H, 1);
+    sh = reshape(th ./ sum(th, 3), nW, nG);
+    su = H ./ sum(H, 3);
+    o.share_hit(d, :, :) = reshape(sh, 1, nW, nG);
+    o.enrich(d, :, :) = reshape(sh ./ o.share_all, 1, nW, nG);
+    o.share_hit_u(d, :, :, :) = reshape(su, 1, nu, nW, nG);
+    o.share_hit_sd(d, :, :) = reshape(std(su, 0, 1, 'omitnan'), 1, nW, nG);
+    o.enrich_sd(d, :, :) = reshape(std(su ./ o.share_all_u, 0, 1, 'omitnan'), 1, nW, nG);
+end
+o.hit_total = zeros(ns, nd);
+for i = 1:ns
+    for d = 1:nd, o.hit_total(i, d) = sum(reshape(a(i).n_hit(d, :, :, :), [], 1)); end
+end
+o.ref_inside = cell2mat(cellfun(@(p) p.a8.ref_inside(:).', Pm(:), 'UniformOutput', false));
+end
+
+function o = kd3_sum_a9(Pm, S3)
+% A9: seeds pooled; per definition and window the chance curve, kd3_halfway (P7_MIN applies)
+% and its rank; the same on each seed's own curve (P7_MIN applied per seed too)
+a = kd3_cat(Pm, @(p) p.a9);
+ns = numel(a);  keys = a(1).keys;  nd = numel(keys);  W = a(1).W;  nW = size(W, 1);
+edges = a(1).edges;  cen = 0.5 * (edges(1:end - 1) + edges(2:end));  nb = numel(cen);
+o = struct('keys', {keys}, 'missing', {a(1).missing}, 'W', W, 'edges', edges, 'cen', cen, ...
+           'fedges', a(1).fedges, 'seeds', cellfun(@(p) p.seed, Pm), 'p7_min', S3.P7_MIN);
+N = cat(3, a.n);                                    % window x bin x seed
+F = cat(3, a.fine);                                 % window x fine bin x seed
+NA = cat(2, a.n_all);                               % window x seed
+o.n = sum(N, 3);  o.n_all = sum(NA, 2).';  o.over = sum(cat(2, a.over), 2).';
+o.p = NaN(nd, nW, nb);  o.halfway = NaN(nd, nW);  o.rank = o.halfway;
+o.halfway_seed = NaN(nd, nW, ns);  o.rank_seed = o.halfway_seed;
+for d = 1:nd
+    for j = 1:nW
+        Hh = zeros(1, nb);
+        for i = 1:ns, Hh = Hh + reshape(a(i).h(d, j, :), 1, []); end
+        cur = Hh ./ max(o.n(j, :), 1);
+        cur(o.n(j, :) < S3.P7_MIN) = NaN;
+        o.p(d, j, :) = reshape(cur, 1, 1, nb);
+        why = kd3_a9_why(cur, cen);
+        if ~isempty(why)
+            fprintf('    A9 %s, cycles %g-%g: halfway S = NaN (%s)\n', keys{d}, W(j, 1), W(j, 2), why);
+        end
+        hs = kd3_halfway(cur, cen);
+        o.halfway(d, j) = hs;
+        o.rank(d, j) = kd3_a9_rank(sum(F(j, :, :), 3), o.fedges, o.n_all(j), hs);
+        for i = 1:ns
+            c1 = reshape(a(i).h(d, j, :), 1, []) ./ max(N(j, :, i), 1);
+            c1(N(j, :, i) < S3.P7_MIN) = NaN;
+            h1 = kd3_halfway(c1, cen);
+            o.halfway_seed(d, j, i) = h1;
+            o.rank_seed(d, j, i) = kd3_a9_rank(F(j, :, i), o.fedges, NA(j, i), h1);
+        end
+    end
+end
+end
+
+function why = kd3_a9_why(cur, cen)
+% why kd3_halfway gives NaN for this chance curve ('' when it has what it needs)
+why = '';
+if ~any(isfinite(cur(cen < 1))), why = 'no ln S bin below 1 with enough caustics'; end
+if ~any(isfinite(cur(cen > 6 & cen < 9)))
+    why = kd3_join(why, 'no floor data: no ln S bin between 6 and 9 with enough caustics');
+end
+end
+
+function r = kd3_a9_rank(fine, fe, nall, hs)
+% share of all caustics of the window with S <= hs, read from the cumulative fine histogram
+% of ln S (edges fe) with linear interpolation inside the bin
+r = NaN;
+if ~isfinite(hs) || nall <= 0, return; end
+x = log(hs);  fine = fine(:).';  dw = fe(2) - fe(1);
+if x <= fe(1), r = 0; return; end
+if x >= fe(end), r = sum(fine) / nall; return; end
+b = min(max(floor((x - fe(1)) / dw) + 1, 1), numel(fine));
+r = (sum(fine(1:b - 1)) + fine(b) * (x - fe(b)) / dw) / nall;
+end
+
+% ------------------------------------------------------------------------- A7-A9 checks
+function K = kd3_checks_a7a9(K, R, S3, fromRuns)
+% A7-A9 consistency rows (source 'A7-A9 consistency'). No physics numbers are known yet, so
+% each row compares a new result with an existing one: 1 the A7 count with A5's, 2 alive at
+% mid-cycle with A5's, 3 every life >= MINLIFE, 4 A8's hits with A3's inside totals, 5 A9's
+% pooled window with A3's (P7) halfway S. fromRuns: the references come from the loaded
+% stage3_results.mat and the run files hold the caustic records as single.
+src = 'A7-A9 consistency';
+if ~isfield(R, 'm'), return; end
+sgl = '';
+if fromRuns
+    sgl = ['computed from the run files, which hold the caustic records as single: a record within ' ...
+           'about 1e-4 px of a strip edge, or of a ln S bin edge, can move'];
+end
+md = fieldnames(R.m);
+for mi = 1:numel(md)
+    M = R.m.(md{mi});  tag = md{mi};
+    if ~isfield(M, 'a7') || isempty(M.a7), continue; end
+    a = M.a7;  TH = a.thr;  ns = numel(a.seeds);
+    % 1: one A7 row per branch of br.full
+    nd = '';  got = NaN;
+    if isempty(a.ref_nbr) || any(isnan(a.ref_nbr(:))) || ~isequal(size(a.ref_nbr), size(a.count))
+        nd = 'needs A5''s branch count per seed (kept by a full run of this version of the file)';
+    else
+        got = nnz(a.count ~= a.ref_nbr);
+    end
+    K = kd3_ck(K, ['A7-count-' tag], sprintf(['A7 thick-band branch count = A5''s a5.nbr, every seed and threshold; ' ...
+               'got = (seed, threshold) pairs that differ, of %d'], numel(a.count)), 0, got, 0, 'abs', src, nd, '');
+    % 2: alive at mid-cycle
+    nd = '';  got = NaN;
+    if ~isfield(M, 'a5') || isempty(M.a5) || ~isfield(M.a5, 'alive')
+        nd = 'needs A5 results (stage3_results.mat of a full run)';
+    else
+        [ok5, i5] = ismember(a.seeds, M.a5.seeds);
+        if ~all(ok5) || size(M.a5.alive, 2) ~= numel(TH) || size(M.a5.alive, 3) ~= size(a.alive, 3)
+            nd = 'needs A5 results for the same seeds, thresholds and cycles';
+        else
+            got = nnz(any(M.a5.alive(i5, :, :) ~= a.alive, 3));
+        end
+    end
+    K = kd3_ck(K, ['A7-alive-' tag], sprintf(['branches alive at mid-cycle from the A7 table (t0 <= N + 0.5 <= t1) = ' ...
+               'A5''s a5.alive; got = (seed, threshold) pairs with any difference, of %d'], ns * numel(TH)), 0, got, 0, ...
+               'abs', src, nd, '');
+    % 3: lives
+    K = kd3_ck(K, ['A7-minlife-' tag], sprintf('every A7 branch lives >= MINLIFE = %g cycles; got = rows shorter, of %d', ...
+               S3.MINLIFE, a.n_rows), 0, a.n_short, 0, 'abs', src, '', '');
+    % 4: A8 hits against A3's inside totals
+    if isfield(M, 'a8') && ~isempty(M.a8)
+        b = M.a8;  Wb = b.W;
+        cover = ~isempty(Wb) && Wb(1, 1) <= 0 && Wb(end, 2) >= b.Cf - 1e-9 && ...
+                all(abs(Wb(2:end, 1) - Wb(1:end - 1, 2)) < 1e-9);
+        for d = 1:numel(b.keys)
+            nd = '';
+            if ~cover, nd = sprintf('needs S3.A8_WINDOWS to cover cycles 0-%g without gaps', b.Cf); end
+            ex = NaN;
+            if size(b.ref_inside, 2) >= d, ex = b.ref_inside(:, d); end
+            if any(isnan(ex))
+                nd = kd3_join(nd, 'needs A3''s inside total of every seed (A3 results for the same seeds)');
+            end
+            K = kd3_ck(K, sprintf('A8-hits-%s-%s', strrep(b.keys{d}, '_', '-'), tag), ...
+                       sprintf(['A8 caustics inside a branch, summed over windows and S groups = A3''s inside total ' ...
+                       '(%s, all seeds)'], kd3_keytext(b.keys{d})), sum(ex), sum(b.hit_total(:, d)), 0, 'abs', src, nd, sgl);
+        end
+    end
+    % 5: A9 pooled window against A3's halfway S
+    if isfield(M, 'a9') && ~isempty(M.a9)
+        c = M.a9;
+        A3 = [];
+        if isfield(M, 'a3'), A3 = M.a3; end
+        for d = 1:numel(c.keys)
+            nd = '';  ex = NaN;
+            dd = kd3_a3_key(A3, c.keys{d});
+            if isempty(dd)
+                nd = 'needs A3 results for this definition';
+            elseif ~isequal(c.W(1, :), A3.W7(1, :))
+                nd = 'needs S3.A9_WINDOWS(1, :) = S3.P7_WINDOWS(1, :)';
+            elseif ~isequal(c.seeds(:), A3.seeds(:))
+                nd = 'needs the same seeds as A3';
+            else
+                ex = dd.halfway(1);
+                if isnan(ex), nd = 'A3''s halfway S is NaN here: nothing to compare'; end
+            end
+            K = kd3_ck(K, sprintf('A9-halfway-%s-%s', strrep(c.keys{d}, '_', '-'), tag), ...
+                       sprintf('A9 halfway S, cycles %g-%g = A3''s (P7) halfway S (%s)', c.W(1, 1), c.W(1, 2), ...
+                       kd3_keytext(c.keys{d})), ex, c.halfway(d, 1), 1e-9, 'abs', src, nd, sgl);
+        end
+    end
+end
+end
+
+% ------------------------------------------------------------------------- A7-A9 figures
+function [a, ti, why] = kd3_a7_get(M, thr)
+% the A7 results and the index of threshold thr ([] = any), or why the figure cannot be drawn
+a = [];  ti = [];  why = '';
+if ~isfield(M, 'a7') || isempty(M.a7)
+    why = 'no A7 results: a full run of this version of the file, or S3.EXTRA_FROM_RUNS = true';
+    return;
+end
+a = M.a7;
+if isempty(thr), return; end
+ti = find(abs(a.thr - thr) < 1e-9, 1);
+if isempty(ti), why = sprintf('needs %g in S3.THRESHOLDS', thr); end
+end
+
+function s = kd3_a7_sub(M, a, srcText, thr, extra)
+s = sprintf('%s, %s, %s, brightness %s %g, %d cycles; censored = still alive at cycle %d. %s', kd3_mode_text(M), ...
+            kd3_seeds_text(a.seeds), srcText, '\geq', thr, a.C, a.C, extra);
+end
+
+function s = kd3_a7_list(v, fmt)
+s = strjoin(arrayfun(@(x) sprintf(fmt, x), v(:).', 'UniformOutput', false), ', ');
+end
+
+function lab = kd3_a7_coh_labels(CO)
+lab = arrayfun(@(c) sprintf('%g-%g', CO(c, 1), CO(c, 2)), 1:size(CO, 1), 'UniformOutput', false);
+end
+
+function cols = kd3_a7_cols(n)
+% birth cohorts are ordered: kd3_steps reversed, the earliest cohort darkest
+cols = flipud(kd3_steps(n));
+end
+
+function L = kd3_a7_Lref(a)
+% the long-lived cutoff of A7b-A7d: 10 cycles when S3.A7_LONG has it
+L = a.long(ceil(numel(a.long) / 2));
+if any(abs(a.long - 10) < 1e-9), L = 10; end
+end
+
+function h = kd3_a7_medbars(ax, x, q, col, spec, name, varargin)
+% Kaplan-Meier medians per cohort with their 95% bootstrap interval
+y = q.med(:).';  lo = q.med_lo(:).';  hi = q.med_hi(:).';
+h = errorbar(ax, x(:).', y, y - lo, hi - y, spec, 'Color', col, 'MarkerFaceColor', col, 'LineWidth', 2.2, ...
+             'MarkerSize', 6, varargin{:});
+set(h, 'DisplayName', name);
+end
+
+function h = kd3_rect(ax, x0, x1, y0, y1, face, edge, lw)
+% one bar (or bar segment) as a patch with explicit colours, not in the legend
+h = patch('Parent', ax, 'XData', [x0 x1 x1 x0], 'YData', [y0 y0 y1 y1], 'FaceColor', face, 'EdgeColor', edge, ...
+          'LineWidth', lw, 'HandleVisibility', 'off');
+end
+
+function h = kd3_proxy(ax, face, edge, lw, name)
+% legend entry for patches drawn with kd3_rect
+h = patch('Parent', ax, 'XData', NaN, 'YData', NaN, 'FaceColor', face, 'EdgeColor', edge, 'LineWidth', lw, ...
+          'DisplayName', name);
+end
+
+function T = kd3_panel_A7a_life_vs_birth(ax, R, S3)
+C = kd3_palette();  M = kd3_prim(R);
+[a, ti, why] = kd3_a7_get(M, 2);
+if ~isempty(why), T = kd3_missing(ax, 'A7a', why);  return; end
+q = a.band.all{ti};  CO = a.cohorts;  nco = size(CO, 1);  xm = mean(CO, 2).';
+T = kd3_T(sprintf('Median life by birth cohort, thick band at brightness %s 2: %s cycles (cohorts %s)', '\geq', ...
+          kd3_a7_list(q.med, '%.1f'), strjoin(kd3_a7_coh_labels(CO), ', ')), ...
+          kd3_a7_sub(M, a, sprintf('thick band and single launched line, %d-px strips', kd3_main_width(S3)), 2, ...
+          sprintf('Dots: branches (open = censored); lines: Kaplan-Meier median per cohort, bars: 95%% bootstrap over seeds.')));
+if isempty(ax), return; end
+t = a.tab_band;  m = abs(t.thr - 2) < 1e-9;
+cb = kd3_srccol('band');
+set(ax, 'YScale', 'log');
+k = m & ~t.censored;
+h = kd3_cloud(ax, t.t0(k), t.life(k), cb, 10);
+set(h, 'DisplayName', sprintf('a branch of the thick band (%d), ended in the run', nnz(k)));
+k = m & t.censored;
+h = scatter(ax, t.t0(k), t.life(k), 16, 'MarkerEdgeColor', cb, 'MarkerFaceColor', 'none', 'LineWidth', 0.6);
+set(h, 'DisplayName', sprintf('still alive at cycle %d (censored, %d)', a.C, nnz(k)));
+kd3_a7_medbars(ax, xm, q, cb, '-o', 'median life, thick band');
+nbr = nnz(m);
+rows = [repmat({'branch', 'thick band'}, nbr, 1), num2cell([t.seed(m), t.band(m), t.t0(m), t.life(m), ...
+        double(t.censored(m)), NaN(nbr, 5)])];
+rows = [rows; [repmat({'cohort median', 'thick band'}, nco, 1), num2cell([NaN(nco, 5), CO, q.med(:), q.med_lo(:), q.med_hi(:)])]];
+if ~isempty(a.line)
+    ql = a.line.all{ti};
+    kd3_a7_medbars(ax, xm + 0.4, ql, kd3_srccol('line'), '-s', 'median life, single launched line');
+    rows = [rows; [repmat({'cohort median', 'single line'}, nco, 1), ...
+            num2cell([NaN(nco, 5), CO, ql.med(:), ql.med_lo(:), ql.med_hi(:)])]];
+end
+xlim(ax, [0 a.C]);
+xlabel(ax, 'birth: first moment t_0 (cycles)');  ylabel(ax, 'life t_1 - t_0 (cycles)');
+kd3_legend(ax, 'northeast');
+T.head = {'row', 'source', 'seed', 'band', 'birth t0', 'life', 'censored', 'cohort from', 'cohort to', ...
+          'median life', '2.5%', '97.5%'};
+T.rows = rows;
+end
+
+function T = kd3_panel_A7b_survival_by_cohort(ax, R, S3)
+C = kd3_palette();  M = kd3_prim(R);
+[a, ti, why] = kd3_a7_get(M, 2);
+if ~isempty(why), T = kd3_missing(ax, 'A7b', why);  return; end
+q = a.band.all{ti};  qs = a.band.single{ti};  CO = a.cohorts;  nco = size(CO, 1);
+lab = kd3_a7_coh_labels(CO);
+L = kd3_a7_Lref(a);  j = find(abs(a.ages - L) < 1e-9, 1);
+v = NaN(1, nco);
+if ~isempty(j), v = 100 * q.surv(:, j).'; end
+T = kd3_T(sprintf('Still alive %g cycles after birth: %s%% (birth cohorts %s)', L, kd3_a7_list(v, '%.0f'), ...
+          strjoin(lab, ', ')), kd3_a7_sub(M, a, sprintf('thick band, %d-px strips', kd3_main_width(S3)), 2, ...
+          sprintf(['Kaplan-Meier, given life %s %g (MINLIFE); bands: 95%% bootstrap over seeds; ' ...
+          'a curve ends at the longest life seen in its cohort.'], '\geq', a.minlife)));
+if isempty(ax), return; end
+cols = kd3_a7_cols(nco);
+rows = a.ages(:);  head = {'age (cycles)'};
+for c = 1:nco
+    kd3_spread(ax, a.ages, q.surv_lo(c, :), q.surv_hi(c, :), cols(c, :));
+    kd3_plot(ax, a.ages, q.surv(c, :), '-', cols(c, :), sprintf('born %s (%d branches)', lab{c}, q.n_coh(c)), 2);
+    kd3_plot(ax, a.ages, qs.surv(c, :), '--', cols(c, :), '', 1.4);
+    rows = [rows, q.surv(c, :).', q.surv_lo(c, :).', q.surv_hi(c, :).', qs.surv(c, :).']; %#ok<AGROW>
+    head = [head, {sprintf('born %s: survival', lab{c}), '2.5%', '97.5%', 'single-origin only'}]; %#ok<AGROW>
+end
+kd3_plot(ax, NaN, NaN, '--', C.ink2, 'dashed: single-origin branches only', 1.4);
+xlim(ax, [0 a.ages(end)]);  ylim(ax, [0 1.02]);
+xlabel(ax, 'age (cycles since birth)');  ylabel(ax, 'fraction still alive');
+kd3_legend(ax, 'northeast');
+T.head = head;  T.rows = rows;
+end
+
+function T = kd3_panel_A7c_long_chance_by_cohort(ax, R, S3)
+C = kd3_palette();  M = kd3_prim(R);
+[a, ti, why] = kd3_a7_get(M, 2);
+if ~isempty(why), T = kd3_missing(ax, 'A7c', why);  return; end
+q = a.band.all{ti};  CO = a.cohorts;  nco = size(CO, 1);  Ls = a.long;  nL = numel(Ls);
+L = kd3_a7_Lref(a);  il = find(abs(Ls - L) < 1e-9, 1);
+lab = kd3_a7_coh_labels(CO);
+T = kd3_T(sprintf('Chance to live %g+ cycles by birth cohort (%s): %s%%', L, strjoin(lab, ', '), ...
+          kd3_a7_list(100 * q.plong(il, :), '%.0f')), kd3_a7_sub(M, a, sprintf('thick band, %d-px strips', ...
+          kd3_main_width(S3)), 2, sprintf(['Eligible: born at t_0 %s %d - L, so a life of L fits in the run; ' ...
+          'bars: 95%% bootstrap over seeds; dashed, open: single launched line.'], '\leq', a.C)));
+if isempty(ax), return; end
+cols = kd3_steps(nL);  x = 1:nco;
+head = {'cohort from', 'cohort to'};  rows = CO;
+for li = 1:nL
+    y = 100 * q.plong(li, :);  lo = 100 * q.plong_lo(li, :);  hi = 100 * q.plong_hi(li, :);
+    h = errorbar(ax, x, y, y - lo, hi - y, '-o', 'Color', cols(li, :), 'MarkerFaceColor', cols(li, :), ...
+                 'LineWidth', 2, 'MarkerSize', 6);
+    set(h, 'DisplayName', sprintf('life %s %g cycles', '\geq', Ls(li)));
+    head = [head, {sprintf('P(life >= %g) %%', Ls(li)), '2.5%', '97.5%', 'eligible branches'}]; %#ok<AGROW>
+    rows = [rows, y(:), lo(:), hi(:), q.n_elig(li, :).']; %#ok<AGROW>
+    if ~isempty(a.line)
+        yl = 100 * a.line.all{ti}.plong(li, :);
+        kd3_plot(ax, x + 0.08, yl, '--s', cols(li, :), '', 1.4, 'MarkerSize', 5, 'MarkerFaceColor', [1 1 1]);
+        head = [head, {sprintf('single line: P(life >= %g) %%', Ls(li))}]; %#ok<AGROW>
+        rows = [rows, yl(:)]; %#ok<AGROW>
+    end
+end
+if ~isempty(a.line)
+    kd3_plot(ax, NaN, NaN, '--s', C.ink2, 'dashed, open: single launched line', 1.4, 'MarkerFaceColor', [1 1 1]);
+end
+set(ax, 'XTick', x, 'XTickLabel', cellfun(@(s) ['born ' s], lab, 'UniformOutput', false));
+xlim(ax, [0.5 nco + 0.5]);  ylim(ax, [0 100]);
+xlabel(ax, 'birth cohort (a \leq floor(t_0) < b)');  ylabel(ax, '% of eligible branches living that long');
+kd3_legend(ax, 'northeast');
+T.head = head;  T.rows = rows;
+end
+
+function T = kd3_panel_A7d_long_share_by_cohort(ax, R, S3)
+C = kd3_palette();  M = kd3_prim(R);
+[a, ti, why] = kd3_a7_get(M, 2);
+if ~isempty(why), T = kd3_missing(ax, 'A7d', why);  return; end
+q = a.band.all{ti};  CO = a.cohorts;  nco = size(CO, 1);
+L = kd3_a7_Lref(a);  il = find(abs(a.long - L) < 1e-9, 1);
+lab = kd3_a7_coh_labels(CO);
+sl = 100 * q.sh_long(il, :);  se = 100 * q.sh_elig(il, :);
+lo = 100 * q.sh_long_lo(il, :);  hi = 100 * q.sh_long_hi(il, :);
+T = kd3_T(sprintf('Of the branches living %g+ cycles, %.0f%% were born in cycles %s, where %.0f%% of all eligible branches were born', ...
+          L, sl(1), lab{1}, se(1)), kd3_a7_sub(M, a, sprintf('thick band, %d-px strips', kd3_main_width(S3)), 2, ...
+          sprintf(['Eligible: born at t_0 %s %g; filled: share of the long-lived, open: share of all eligible ' ...
+          '(both over the cohorts shown); bars: 95%% bootstrap over seeds.'], '\leq', a.C - L)));
+if isempty(ax), return; end
+cols = kd3_a7_cols(nco);  w = 0.34;
+for c = 1:nco
+    if isfinite(sl(c)), kd3_rect(ax, c - w - 0.02, c - 0.02, 0, sl(c), cols(c, :), cols(c, :), 0.5); end
+    if isfinite(se(c)), kd3_rect(ax, c + 0.02, c + w + 0.02, 0, se(c), [1 1 1], cols(c, :), 1.5); end
+end
+errorbar(ax, (1:nco) - w / 2 - 0.02, sl, sl - lo, hi - sl, 'LineStyle', 'none', 'Color', C.ink, 'LineWidth', 1.1, ...
+         'HandleVisibility', 'off');
+kd3_proxy(ax, C.ink2, C.ink2, 0.5, sprintf('filled: share of the branches living %s %g cycles', '\geq', L));
+kd3_proxy(ax, [1 1 1], C.ink2, 1.5, 'open: share of all eligible branches');
+set(ax, 'XTick', 1:nco, 'XTickLabel', cellfun(@(s) ['born ' s], lab, 'UniformOutput', false));
+xlim(ax, [0.4 nco + 0.6]);
+top = max([sl, se, hi, 1], [], 'omitnan');
+ylim(ax, [0 1.15 * top]);
+xlabel(ax, 'birth cohort (a \leq floor(t_0) < b)');  ylabel(ax, '% of the branches');
+kd3_legend(ax, 'northeast');
+T.head = {'cohort from', 'cohort to', 'share of long-lived %', '2.5%', '97.5%', 'share of eligible %', ...
+          'long-lived branches', 'eligible branches'};
+T.rows = [CO, sl(:), lo(:), hi(:), se(:), q.n_long(il, :).', q.n_elig(il, :).'];
+end
+
+function T = kd3_panel_A7e_life_vs_birth_stretch(ax, R, S3)
+C = kd3_palette();  M = kd3_prim(R);
+[a, ti, why] = kd3_a7_get(M, 2);
+if ~isempty(why), T = kd3_missing(ax, 'A7e', why);  return; end
+q = a.band.all{ti};  CO = a.cohorts;  nco = size(CO, 1);
+[m1, s1] = kd3_mean_sd(q.rho_seed);  [m2, s2] = kd3_mean_sd(q.rho_in_seed);
+T = kd3_T(sprintf('Stretch at birth and life: Spearman %.2f %s %.2f overall, %.2f %s %.2f within birth cohorts', ...
+          m1, '\pm', s1, m2, '\pm', s2), kd3_a7_sub(M, a, sprintf('thick band, %d-px strips', kd3_main_width(S3)), 2, ...
+          sprintf(['Branches born by cycle %d that ended in the run; ln S at birth = median over the centre line''s ' ...
+          'caustics in the branch within %g cycles of t_0; mean %s sd over seeds.'], a.Ce, a.birth_window, '\pm')));
+if isempty(ax), return; end
+t = a.tab_band;
+m = abs(t.thr - 2) < 1e-9 & t.t0 <= a.Ce + 1e-9 & isfinite(t.lnS_birth_med) & ~t.censored;
+coh = kd3_a7_cohort(t.born, CO);
+cols = kd3_a7_cols(nco);  lab = kd3_a7_coh_labels(CO);
+set(ax, 'YScale', 'log');
+for c = 1:nco
+    k = m & coh == c;
+    if ~any(k), continue; end
+    h = kd3_cloud(ax, t.lnS_birth_med(k), t.life(k), cols(c, :), 14);
+    set(h, 'DisplayName', sprintf('born %s (%d branches)', lab{c}, nnz(k)));
+end
+x = t.lnS_birth_med(m);  y = t.life(m);
+rows = zeros(0, 4);
+if ~isempty(x)
+    e = floor(2 * min(x)) / 2:0.5:(floor(2 * max(x)) / 2 + 0.5);
+    for j = 1:numel(e) - 1
+        k = x >= e(j) & x < e(j + 1);
+        if nnz(k) >= 5, rows(end + 1, :) = [e(j), e(j + 1), nnz(k), median(y(k))]; end %#ok<AGROW>
+    end
+end
+if ~isempty(rows)
+    kd3_plot(ax, (rows(:, 1) + rows(:, 2)) / 2, rows(:, 4), '-o', C.ink, ...
+             'median life in 0.5-wide ln S bins (5 branches or more)', 2.2, 'MarkerSize', 5);
+end
+xlabel(ax, 'ln S at birth');  ylabel(ax, 'life (cycles)');
+kd3_legend(ax, 'northeast');
+T.head = {'ln S from', 'ln S to', 'branches', 'median life'};
+T.rows = rows;
+end
+
+function T = kd3_panel_A7f_by_threshold(ax, R, S3)
+C = kd3_palette();  M = kd3_prim(R);
+[a, ~, why] = kd3_a7_get(M, []);
+if ~isempty(why), T = kd3_missing(ax, 'A7f', why);  return; end
+TH = a.thr;  CO = a.cohorts;  nco = size(CO, 1);  lab = kd3_a7_coh_labels(CO);
+v = cellfun(@(q) q.med(1), a.band.all);
+T = kd3_T(sprintf('Median life of branches born in cycles %s: %s cycles at brightness %s', lab{1}, ...
+          kd3_a7_list(v, '%.1f'), kd3_a7_list(TH, '%g')), ...
+          sprintf(['%s, %s, thick band, %d-px strips, %d cycles; Kaplan-Meier median per birth cohort; ' ...
+          'bars: 95%% bootstrap over seeds; censored = still alive at cycle %d.'], kd3_mode_text(M), ...
+          kd3_seeds_text(a.seeds), kd3_main_width(S3), a.C, a.C));
+if isempty(ax), return; end
+set(ax, 'YScale', 'log');
+off = linspace(-0.15, 0.15, numel(TH));
+head = {'cohort from', 'cohort to'};  rows = CO;
+for ti = 1:numel(TH)
+    q = a.band.all{ti};
+    kd3_a7_medbars(ax, (1:nco) + off(ti), q, C.thr(min(ti, 3), :), '-o', sprintf('brightness %s %g', '\geq', TH(ti)));
+    head = [head, {sprintf('median life, brightness >= %g', TH(ti)), '2.5%', '97.5%'}]; %#ok<AGROW>
+    rows = [rows, q.med(:), q.med_lo(:), q.med_hi(:)]; %#ok<AGROW>
+end
+set(ax, 'XTick', 1:nco, 'XTickLabel', cellfun(@(s) ['born ' s], lab, 'UniformOutput', false));
+xlim(ax, [0.5 nco + 0.5]);
+xlabel(ax, 'birth cohort (a \leq floor(t_0) < b)');  ylabel(ax, 'median life (cycles)');
+kd3_legend(ax, 'northeast');
+T.head = head;  T.rows = rows;
+end
+
+function T = kd3_panel_A7g_merging_check(ax, R, S3)
+C = kd3_palette();  M = kd3_prim(R);
+[a, ti, why] = kd3_a7_get(M, 2);
+if ~isempty(why), T = kd3_missing(ax, 'A7g', why);  return; end
+q = a.band.all{ti};  qs = a.band.single{ti};  CO = a.cohorts;  nco = size(CO, 1);
+lab = kd3_a7_coh_labels(CO);
+t = a.tab_band;  m = abs(t.thr - 2) < 1e-9;
+coh = kd3_a7_cohort(t.born, CO);
+multi = NaN(1, nco);  nb = zeros(1, nco);
+for c = 1:nco
+    k = m & coh == c;  nb(c) = nnz(k);
+    if nb(c) > 0, multi(c) = 100 * nnz(k & t.n_origins > 1) / nb(c); end
+end
+T = kd3_T(sprintf(['Born in cycles %s: %.0f%% of branches have more than one origin; median life %.1f (all) ' ...
+          'vs %.1f (single-origin) cycles'], lab{1}, multi(1), q.med(1), qs.med(1)), ...
+          kd3_a7_sub(M, a, sprintf('thick band, %d-px strips', kd3_main_width(S3)), 2, ...
+          sprintf(['Origin: a run of strips at one moment touching no strip of the same branch the moment before; ' ...
+          'label above a cohort: %% with more than one; bars: 95%% bootstrap over seeds.'])));
+if isempty(ax), return; end
+cb = kd3_srccol('band');
+set(ax, 'YScale', 'log');
+kd3_a7_medbars(ax, 1:nco, q, cb, '-o', 'median life, all branches');
+kd3_a7_medbars(ax, (1:nco) + 0.1, qs, cb, '--s', 'median life, single-origin branches', 'MarkerFaceColor', [1 1 1]);
+for c = 1:nco
+    yt = max([q.med(c), q.med_hi(c), qs.med(c), qs.med_hi(c)], [], 'omitnan');
+    if isfinite(yt) && isfinite(multi(c))
+        text(ax, c, 1.3 * yt, sprintf('%.0f%% merged', multi(c)), 'HorizontalAlignment', 'center', ...
+             'Color', C.ink2, 'FontSize', 9);
+    end
+end
+set(ax, 'XTick', 1:nco, 'XTickLabel', cellfun(@(s) ['born ' s], lab, 'UniformOutput', false));
+xlim(ax, [0.5 nco + 0.5]);
+xlabel(ax, 'birth cohort (a \leq floor(t_0) < b)');  ylabel(ax, 'median life (cycles)');
+kd3_legend(ax, 'southwest');
+T.head = {'cohort from', 'cohort to', 'branches', 'more than one origin %', 'median life (all)', '2.5%', '97.5%', ...
+          'single-origin branches', 'median life (single-origin)', '2.5%', '97.5%'};
+T.rows = [CO, nb(:), multi(:), q.med(:), q.med_lo(:), q.med_hi(:), qs.n_coh(:), qs.med(:), qs.med_lo(:), qs.med_hi(:)];
+end
+
+function s = kd3_a7_binlab(lo, hi, tex)
+if isinf(hi)
+    if tex, s = sprintf('%s %g', '\geq', lo); else, s = sprintf('>= %g', lo); end
+else
+    s = sprintf('%g-%g', lo, hi);
+end
+end
+
+function T = kd3_panel_A7h_life_vs_peak(ax, R, S3)
+M = kd3_prim(R);
+[a, ti, why] = kd3_a7_get(M, 1.5);
+if ~isempty(why), T = kd3_missing(ax, 'A7h', why);  return; end
+q = a.band.all{ti};  bins = a.peak_bins;  nb = numel(bins) - 1;
+lab = arrayfun(@(j) kd3_a7_binlab(bins(j), bins(j + 1), true), 1:nb, 'UniformOutput', false);
+txt = arrayfun(@(j) kd3_a7_binlab(bins(j), bins(j + 1), false), 1:nb, 'UniformOutput', false);
+ok = find(isfinite(q.peak_med));
+if isempty(ok)
+    ttl = 'Median life by peak brightness: no bin with a median';
+else
+    ttl = sprintf('Median life by peak brightness: %.1f cycles (peak %s) to %.1f cycles (peak %s)', ...
+                  q.peak_med(ok(1)), lab{ok(1)}, q.peak_med(ok(end)), lab{ok(end)});
+end
+T = kd3_T(ttl, kd3_a7_sub(M, a, sprintf('thick band, %d-px strips', kd3_main_width(S3)), 1.5, ...
+          sprintf(['Peak = the largest brightness over the branch; Kaplan-Meier median per peak bin; ' ...
+          'band: 95%% bootstrap over seeds.'])));
+if isempty(ax), return; end
+cb = kd3_srccol('band');  x = 1:nb;
+kd3_spread(ax, x, q.peak_lo, q.peak_hi, cb);
+kd3_plot(ax, x, q.peak_med, '-o', cb, 'median life, thick band (brightness \geq 1.5 branches)', 2.2, 'MarkerSize', 6);
+set(ax, 'XTick', x, 'XTickLabel', lab);
+xlim(ax, [0.5 nb + 0.5]);
+xlabel(ax, 'peak brightness of the branch');  ylabel(ax, 'median life (cycles)');
+kd3_legend(ax, 'northwest');
+T.head = {'peak bin', 'branches', 'median life', '2.5%', '97.5%'};
+T.rows = [txt(:), num2cell([q.peak_n(:), q.peak_med(:), q.peak_lo(:), q.peak_hi(:)])];
+end
+
+function [lab, txt] = kd3_a8_groups(cuts)
+% S group names: TeX (figures) and plain (CSV)
+n = numel(cuts) + 1;  lab = cell(1, n);  txt = lab;
+for g = 1:n
+    if g == 1
+        lab{g} = sprintf('S %s %g', '\leq', cuts(1));  txt{g} = sprintf('S <= %g', cuts(1));
+    elseif g == n
+        lab{g} = sprintf('S > %g', cuts(end));  txt{g} = lab{g};
+    else
+        lab{g} = sprintf('%g < S %s %g', cuts(g - 1), '\leq', cuts(g));  txt{g} = sprintf('%g < S <= %g', cuts(g - 1), cuts(g));
+    end
+end
+end
+
+function cols = kd3_a8_cols(nG)
+% S groups: S <= first cut #e6550d, then blues #9ecae1, #4292c6, #08519c (for 4 groups)
+cols = [kd3_hex('#e6550d'); kd3_ramp({'#9ecae1', '#4292c6', '#08519c'}, nG - 1)];
+end
+
+function [col, spec, lab] = kd3_def_style(key, S3)
+% colour, line style and name of a branch definition: thick band by threshold (C.thr,
+% solid, circles), single line by strip width (C.width, dashed, squares; as P7b)
+C = kd3_palette();
+t = regexp(key, '^(band|line)_thr(\d+)_w(\d+)$', 'tokens', 'once');
+thr = str2double(t{2}) / 10;  w = str2double(t{3});
+if strcmp(t{1}, 'band')
+    i = find(abs(S3.THRESHOLDS - thr) < 1e-9, 1);
+    if isempty(i), i = 1; end
+    col = C.thr(min(i, 3), :);  spec = '-o';
+    lab = sprintf('thick band, brightness %s %g, %d-px strips', '\geq', thr, w);
+else
+    i = find(S3.WIDTHS == w, 1);
+    if isempty(i), i = 1; end
+    col = C.width(min(i, 3), :);  spec = '--s';
+    lab = sprintf('single line, brightness %s %g, %d-px strips', '\geq', thr, w);
+end
+end
+
+function [a, d, why] = kd3_a8_get(M, key)
+a = [];  d = [];  why = '';
+if ~isfield(M, 'a8') || isempty(M.a8)
+    why = 'no A8 results: a full run of this version of the file, or S3.EXTRA_FROM_RUNS = true';
+    return;
+end
+a = M.a8;
+d = find(strcmp(a.keys, key), 1);
+if isempty(d), why = sprintf('needs the branch definition %s (WIDTHS, THRESHOLDS, BAND_ROWS)', key); end
+end
+
+function s = kd3_a8_sub(M, a)
+s = sprintf(['%s, %s (%d units: band %s seed); caustics of the three exact centre lines in window a < t %s b, ' ...
+             'pooled over the units.'], kd3_mode_text(M), kd3_seeds_text(a.seeds), a.units, '\times', '\leq');
+end
+
+function T = kd3_a8_stack(ax, M, which, name)
+% A8a / A8b: stacked shares of the S groups per window
+C = kd3_palette();
+[a, d, why] = kd3_a8_get(M, 'band_thr20_w4');
+if ~isempty(why), T = kd3_missing(ax, name, why);  return; end
+W = a.W;  nW = size(W, 1);  nG = numel(a.cuts) + 1;
+[lab, txt] = kd3_a8_groups(a.cuts);
+if strcmp(which, 'hit')
+    sh = reshape(a.share_hit(d, :, :), nW, nG);
+    nn = reshape(sum(sum(a.n_hit(d, :, :, :), 2), 4), 1, nW);
+    what = sprintf('Caustics inside branches (thick band, brightness %s 2, 4-px strips)', '\geq');
+else
+    sh = a.share_all;
+    nn = reshape(sum(sum(a.n_all, 1), 3), 1, nW);
+    what = 'All caustics';
+end
+j1 = find(nn > 0, 1);  j2 = find(nn > 0, 1, 'last');
+if isempty(j1)
+    ttl = [what ': none in these windows'];
+else
+    ttl = sprintf('%s: %.0f%% have %s in cycles %g-%g, %.0f%% in cycles %g-%g', what, 100 * sh(j1, 1), lab{1}, ...
+                  W(j1, 1), W(j1, 2), 100 * sh(j2, 1), W(j2, 1), W(j2, 2));
+end
+T = kd3_T(ttl, [kd3_a8_sub(M, a) ' Number above a bar: its caustics.']);
+if isempty(ax), return; end
+cols = kd3_a8_cols(nG);  w = 0.7;
+for j = 1:nW
+    y0 = 0;
+    for g = 1:nG
+        v = 100 * sh(j, g);
+        if ~(v > 0), continue; end
+        kd3_rect(ax, j - w / 2, j + w / 2, y0, y0 + v, cols(g, :), [1 1 1], 1);
+        y0 = y0 + v;
+    end
+    text(ax, j, 101, kd3_big(nn(j)), 'HorizontalAlignment', 'center', 'VerticalAlignment', 'bottom', ...
+         'Color', C.ink2, 'FontSize', 8.5);
+end
+for g = 1:nG, kd3_proxy(ax, cols(g, :), [1 1 1], 1, lab{g}); end
+set(ax, 'XTick', 1:nW, 'XTickLabel', arrayfun(@(j) sprintf('%g-%g', W(j, 1), W(j, 2)), 1:nW, 'UniformOutput', false));
+xlim(ax, [0.4 nW + 0.6]);  ylim(ax, [0 112]);
+xlabel(ax, 'cycle window');  ylabel(ax, '% of the caustics');
+kd3_legend(ax, 'eastoutside');
+T.head = [{'window from', 'window to', 'caustics'}, cellfun(@(s) [s ' %'], txt, 'UniformOutput', false)];
+T.rows = [W, nn(:), 100 * sh];
+end
+
+function T = kd3_panel_A8a_branch_caustics_by_S(ax, R, ~)
+T = kd3_a8_stack(ax, kd3_prim(R), 'hit', 'A8a');
+end
+
+function T = kd3_panel_A8b_all_caustics_by_S(ax, R, ~)
+T = kd3_a8_stack(ax, kd3_prim(R), 'all', 'A8b');
+end
+
+function T = kd3_panel_A8c_enrichment(ax, R, ~)
+C = kd3_palette();  M = kd3_prim(R);
+[a, d, why] = kd3_a8_get(M, 'band_thr20_w4');
+if ~isempty(why), T = kd3_missing(ax, 'A8c', why);  return; end
+W = a.W;  nW = size(W, 1);  nG = numel(a.cuts) + 1;
+[lab, txt] = kd3_a8_groups(a.cuts);
+E = reshape(a.enrich(d, :, :), nW, nG);  Es = reshape(a.enrich_sd(d, :, :), nW, nG);
+ok = find(isfinite(E(:, 1)));
+if isempty(ok)
+    ttl = sprintf('Enrichment of %s among branch caustics: no window with both', lab{1});
+else
+    ttl = sprintf('Enrichment of %s among branch caustics: %.2f in cycles %g-%g, %.2f in cycles %g-%g', lab{1}, ...
+                  E(ok(1), 1), W(ok(1), 1), W(ok(1), 2), E(ok(end), 1), W(ok(end), 1), W(ok(end), 2));
+end
+T = kd3_T(ttl, [kd3_a8_sub(M, a) sprintf([' Thick band, brightness %s 2, 4-px strips; enrichment = share among ' ...
+          'branch caustics / share among all; bars: sd over the units.'], '\geq')]);
+if isempty(ax), return; end
+cols = kd3_a8_cols(nG);  xm = mean(W, 2).';
+off = linspace(-0.3, 0.3, nG);
+kd3_hline(ax, [W(1, 1) W(end, 2)], 1, '--', C.ink, 1.2, 'no enrichment (1)');
+for g = 1:nG
+    kd3_ebar(ax, xm + off(g), E(:, g), Es(:, g), '-o', cols(g, :), lab{g}, 'MarkerSize', 5);
+end
+xlim(ax, [W(1, 1) W(end, 2)]);
+xlabel(ax, 'cycle (window middle)');  ylabel(ax, 'enrichment among branch caustics');
+kd3_legend(ax, 'northeast');
+T.head = [{'window from', 'window to'}, reshape([cellfun(@(s) ['enrichment ' s], txt, 'UniformOutput', false); ...
+          repmat({'sd over units'}, 1, nG)], 1, [])];
+T.rows = [W, reshape(permute(cat(3, E, Es), [1 3 2]), nW, [])];
+end
+
+function T = kd3_panel_A8d_by_definition(ax, R, S3)
+M = kd3_prim(R);
+[a, ~, why] = kd3_a8_get(M, 'band_thr20_w4');
+if isempty(a), T = kd3_missing(ax, 'A8d', why);  return; end
+W = a.W;  nW = size(W, 1);  nd = numel(a.keys);
+g10 = find(abs(a.cuts - 10) < 1e-9, 1);
+if isempty(g10) || nd == 0, T = kd3_missing(ax, 'A8d', 'needs 10 in S3.A8_CUTS and at least one definition');  return; end
+Y = NaN(nd, nW);  Ysd = Y;
+for d = 1:nd
+    Y(d, :) = 100 * sum(reshape(a.share_hit(d, :, 1:g10), nW, g10), 2).';
+    su = reshape(sum(a.share_hit_u(d, :, :, 1:g10), 4), a.units, nW);
+    Ysd(d, :) = 100 * std(su, 0, 1, 'omitnan');
+end
+j1 = find(any(isfinite(Y), 1), 1);
+if isempty(j1), j1 = 1; end
+T = kd3_T(sprintf('Branch caustics with S %s 10, cycles %g-%g: %s%% (%s)', '\leq', W(j1, 1), W(j1, 2), ...
+          kd3_a7_list(Y(:, j1), '%.0f'), strjoin(cellfun(@kd3_keytext, a.keys, 'UniformOutput', false), '; ')), ...
+          [kd3_a8_sub(M, a) ' Bars: sd over the units.']);
+if isempty(ax), return; end
+xm = mean(W, 2).';  off = linspace(-0.25, 0.25, nd);
+for d = 1:nd
+    [col, spec, lab] = kd3_def_style(a.keys{d}, S3);
+    kd3_ebar(ax, xm + off(d), Y(d, :), Ysd(d, :), spec, col, lab, 'MarkerSize', 5);
+end
+xlim(ax, [W(1, 1) W(end, 2)]);  ylim(ax, [0 100]);
+xlabel(ax, 'cycle (window middle)');  ylabel(ax, '% of branch caustics with S \leq 10');
+kd3_legend(ax, 'southwest');
+T.head = [{'window from', 'window to'}, reshape([cellfun(@kd3_keytext, a.keys, 'UniformOutput', false); ...
+          repmat({'sd over units'}, 1, nd)], 1, [])];
+T.rows = [W, reshape(permute(cat(3, Y.', Ysd.'), [1 3 2]), nW, [])];
+end
+
+function [a, why] = kd3_a9_get(M)
+a = [];  why = '';
+if ~isfield(M, 'a9') || isempty(M.a9) || isempty(M.a9.keys)
+    why = 'no A9 results: a full run of this version of the file, or S3.EXTRA_FROM_RUNS = true';
+    return;
+end
+a = M.a9;
+end
+
+function s = kd3_a9_sub(M, a)
+s = sprintf(['%s, %s, the three exact centre lines; halfway S as in P7 (ln S bins of 0.5 with %d caustics or more, ' ...
+             'pooled); open marker with dotted span: the pooled window %g-%g (= P7).'], kd3_mode_text(M), ...
+             kd3_seeds_text(a.seeds), a.p7_min, a.W(1, 1), a.W(1, 2));
+end
+
+function T = kd3_panel_A9a_halfway_by_window(ax, R, S3)
+C = kd3_palette();  M = kd3_prim(R);
+[a, why] = kd3_a9_get(M);
+if ~isempty(why), T = kd3_missing(ax, 'A9a', why);  return; end
+W = a.W;  nW = size(W, 1);  nd = numel(a.keys);  xm = mean(W, 2).';
+jn = 2:nW;
+d2 = find(strcmp(a.keys, 'band_thr20_w4'), 1);
+if isempty(d2), d2 = 1; end
+if isempty(jn)
+    ttl = sprintf('Halfway S, %s: %.1f (cycles %g-%g)', kd3_keytext(a.keys{d2}), a.halfway(d2, 1), W(1, 1), W(1, 2));
+else
+    ttl = sprintf('Halfway S, %s: %.1f (cycles %g-%g) to %.1f (cycles %g-%g); %.1f pooled', kd3_keytext(a.keys{d2}), ...
+                  a.halfway(d2, jn(1)), W(jn(1), 1), W(jn(1), 2), a.halfway(d2, jn(end)), W(jn(end), 1), ...
+                  W(jn(end), 2), a.halfway(d2, 1));
+end
+T = kd3_T(ttl, kd3_a9_sub(M, a));
+if isempty(ax), return; end
+rows = {};
+for d = 1:nd
+    [col, spec, lab] = kd3_def_style(a.keys{d}, S3);
+    if ~isempty(jn), kd3_plot(ax, xm(jn), a.halfway(d, jn), spec, col, lab, 2, 'MarkerSize', 5); end
+    kd3_plot(ax, xm(1), a.halfway(d, 1), spec(end), col, '', 1.2, 'MarkerSize', 7, 'MarkerFaceColor', [1 1 1]);
+    kd3_plot(ax, W(1, :), a.halfway(d, 1) * [1 1], ':', col, '', 1);
+    for j = 1:nW
+        rows(end + 1, :) = {kd3_keytext(a.keys{d}), W(j, 1), W(j, 2), a.halfway(d, j), 100 * a.rank(d, j), ...
+                            nnz(isnan(a.halfway_seed(d, j, :)))}; %#ok<AGROW>
+    end
+end
+kd3_plot(ax, NaN, NaN, 'o', C.ink2, sprintf('open marker, dotted span: cycles %g-%g pooled', W(1, 1), W(1, 2)), 1.2, ...
+         'MarkerFaceColor', [1 1 1]);
+xlim(ax, [min(W(:)) max(W(:))]);
+xlabel(ax, 'cycle (window middle)');  ylabel(ax, 'halfway S');
+kd3_legend(ax, 'northwest');
+T.head = {'definition', 'window from', 'window to', 'halfway S', 'rank %', 'seeds without a halfway S'};
+T.rows = rows;
+end
+
+function T = kd3_panel_A9b_rank_by_window(ax, R, S3)
+C = kd3_palette();  M = kd3_prim(R);
+[a, why] = kd3_a9_get(M);
+if ~isempty(why), T = kd3_missing(ax, 'A9b', why);  return; end
+W = a.W;  nW = size(W, 1);  nd = numel(a.keys);  ns = numel(a.seeds);  xm = mean(W, 2).';
+jn = 2:nW;
+if isempty(jn), jn = 1; end
+v = 100 * a.rank(:, jn);
+T = kd3_T(sprintf('Rank of the halfway S among all caustics of its window: %.0f%% to %.0f%% over windows and definitions', ...
+          min(v(:)), max(v(:))), [kd3_a9_sub(M, a) ' Small dots: each seed''s own curve.']);
+if isempty(ax), return; end
+jit = linspace(-0.3, 0.3, max(ns, 1));
+rows = {};
+for d = 1:nd
+    [col, spec, lab] = kd3_def_style(a.keys{d}, S3);
+    for i = 1:ns
+        kd3_plot(ax, xm(jn) + jit(i), 100 * reshape(a.rank_seed(d, jn, i), 1, []), spec(end), kd3_tint(col, 0.4), '', 1, ...
+                 'MarkerSize', 3.5);
+    end
+    kd3_plot(ax, xm(jn), 100 * a.rank(d, jn), spec, col, lab, 2, 'MarkerSize', 5);
+    if nW > 1
+        kd3_plot(ax, xm(1), 100 * a.rank(d, 1), spec(end), col, '', 1.2, 'MarkerSize', 7, 'MarkerFaceColor', [1 1 1]);
+        kd3_plot(ax, W(1, :), 100 * a.rank(d, 1) * [1 1], ':', col, '', 1);
+    end
+    for j = 1:nW
+        rows(end + 1, :) = [{kd3_keytext(a.keys{d}), W(j, 1), W(j, 2), 100 * a.rank(d, j)}, ...
+                            num2cell(100 * reshape(a.rank_seed(d, j, :), 1, []))]; %#ok<AGROW>
+    end
+end
+kd3_plot(ax, NaN, NaN, 'o', C.ink2, sprintf('open marker, dotted span: cycles %g-%g pooled', W(1, 1), W(1, 2)), 1.2, ...
+         'MarkerFaceColor', [1 1 1]);
+xlim(ax, [min(W(:)) max(W(:))]);  ylim(ax, [0 100]);
+xlabel(ax, 'cycle (window middle)');  ylabel(ax, '% of the window''s caustics with S \leq halfway S');
+kd3_legend(ax, 'southwest');
+T.head = [{'definition', 'window from', 'window to', 'rank % (pooled)'}, ...
+          arrayfun(@(s) sprintf('rank %% seed %d', s), a.seeds, 'UniformOutput', false)];
+T.rows = rows;
 end
 
 % ===================== colours and figure helpers: kd3_style_reference.m, copied verbatim =====================
