@@ -1,0 +1,21 @@
+kick strength,M (cycles),island material (% of frame),SE (%)
+kick strength 1 (default),1,6.31265,0.379488
+kick strength 1 (default),2,2.56096,0.172251
+kick strength 1 (default),3,0.938194,0.0956532
+kick strength 1 (default),4,0.678798,0.0417255
+kick strength 1 (default),5,0.386914,0.0356952
+kick strength 1 (default),6,0.157053,0.0243941
+kick strength 1 (default),8,0.0535807,0.00906214
+kick strength 1 (default),10,0.0232422,0.00644279
+kick strength 1 (default),12,0.00646701,0.0019184
+kick strength 1 (default),16,0.000802951,0.000348185
+kick strength 2,1,4.35048,0.425029
+kick strength 2,2,0.892274,0.116976
+kick strength 2,3,0.223524,0.0513228
+kick strength 2,4,0.111806,0.0300401
+kick strength 2,5,0.0397135,0.0116877
+kick strength 2,6,0.0186198,0.00937863
+kick strength 2,8,0.000347222,0.0001807
+kick strength 2,10,0.00104167,0.000946937
+kick strength 2,12,0.000434028,0.000258804
+kick strength 2,16,0.000130208,0.000130208

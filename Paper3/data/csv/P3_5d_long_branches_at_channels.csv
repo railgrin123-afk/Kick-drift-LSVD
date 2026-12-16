@@ -1,0 +1,4 @@
+group,share inside island x-ranges (%),branches
+long-lived branches (>= 10 cycles),72.6027,73
+all branches,42.8169,710
+share of x covered by the ranges,35.8438,

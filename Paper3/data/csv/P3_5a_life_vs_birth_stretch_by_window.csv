@@ -1,0 +1,15 @@
+kick,birth window (cycle),branches,Spearman correlation
+fresh kick (annealed),0–3,144,-0.0145854
+fresh kick (annealed),3–5,37,-0.320095
+fresh kick (annealed),5–8,65,-0.213792
+fresh kick (annealed),8–12,101,-0.0465797
+fresh kick (annealed),12–20,189,-0.125551
+fresh kick (annealed),20–40,184,-0.124383
+fresh kick (annealed),pooled,720,-0.109945
+repeated kick (quenched),0–3,98,0.17257
+repeated kick (quenched),3–5,16,-0.637233
+repeated kick (quenched),5–8,37,-0.375148
+repeated kick (quenched),8–12,52,-0.364304
+repeated kick (quenched),12–20,151,-0.207769
+repeated kick (quenched),20–40,284,-0.285239
+repeated kick (quenched),pooled,638,-0.217068

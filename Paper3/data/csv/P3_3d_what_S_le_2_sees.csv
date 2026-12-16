@@ -1,0 +1,25 @@
+kick,quantity,cycle,share (%),SE (%)
+repeated kick (quenched),share of island material with S <= 2,20,24.7061,1.9917
+repeated kick (quenched),share of island material with S <= 2,60,10.6479,1.01864
+repeated kick (quenched),share of island material with S <= 2,100,8.01515,1.15022
+repeated kick (quenched),share of island material with S <= 2,200,4.60189,0.734227
+repeated kick (quenched),share of island material with S <= 2,400,3.03448,0.557897
+repeated kick (quenched),share of island material with S <= 2,1000,1.631,0.413715
+repeated kick (quenched),share of S <= 2 tracers that are island material,20,52.1708,4.10759
+repeated kick (quenched),share of S <= 2 tracers that are island material,60,86.5573,1.89508
+repeated kick (quenched),share of S <= 2 tracers that are island material,100,94.3255,1.33188
+repeated kick (quenched),share of S <= 2 tracers that are island material,200,95.5806,0.884547
+repeated kick (quenched),share of S <= 2 tracers that are island material,400,100,0
+repeated kick (quenched),share of S <= 2 tracers that are island material,1000,100,0
+sine kick (cosine),share of island material with S <= 2,20,6.46753,0.00106236
+sine kick (cosine),share of island material with S <= 2,60,2.68459,0.00140346
+sine kick (cosine),share of island material with S <= 2,100,1.87383,0.00287763
+sine kick (cosine),share of island material with S <= 2,200,1.0693,0.00440291
+sine kick (cosine),share of island material with S <= 2,400,0.621234,0.00308894
+sine kick (cosine),share of island material with S <= 2,1000,0.29794,0.00254739
+sine kick (cosine),share of S <= 2 tracers that are island material,20,99.9832,0.00237483
+sine kick (cosine),share of S <= 2 tracers that are island material,60,99.7985,0.0123971
+sine kick (cosine),share of S <= 2 tracers that are island material,100,99.5725,0.0353344
+sine kick (cosine),share of S <= 2 tracers that are island material,200,97.1416,0.130397
+sine kick (cosine),share of S <= 2 tracers that are island material,400,100,0
+sine kick (cosine),share of S <= 2 tracers that are island material,1000,99.9104,0.0244022

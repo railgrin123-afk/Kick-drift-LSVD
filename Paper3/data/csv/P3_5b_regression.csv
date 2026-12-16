@@ -1,0 +1,5 @@
+kick,predictor,coefficient,2.5% resample,97.5% resample
+fresh kick (annealed),birth cycle,-0.123334,-0.243343,-0.00630583
+fresh kick (annealed),ln S at birth,-0.195557,-0.307106,-0.0799544
+repeated kick (quenched),birth cycle,-0.0152253,-0.0909086,0.0690043
+repeated kick (quenched),ln S at birth,-0.278311,-0.365744,-0.187204

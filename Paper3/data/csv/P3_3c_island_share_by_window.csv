@@ -1,0 +1,13 @@
+kick,window and cut,island material (% of frame),SE (%)
+repeated kick (quenched),100→200,7.76445,0.707486
+repeated kick (quenched),250→500,5.88507,0.565344
+repeated kick (quenched),500→1000,5.1589,0.514445
+repeated kick (quenched),200→400 cut 5×,5.38837,0.516692
+repeated kick (quenched),200→400 cut 20×,6.17144,0.584917
+repeated kick (quenched),200→400 cut 100×,6.81298,0.64622
+sine kick (cosine),100→200,97.5388,0.00623392
+sine kick (cosine),250→500,95.247,0.0062796
+sine kick (cosine),500→1000,90.0297,0.0162002
+sine kick (cosine),200→400 cut 5×,90.525,0.0119556
+sine kick (cosine),200→400 cut 20×,96.044,0.0071186
+sine kick (cosine),200→400 cut 100×,97.4493,0.0068554

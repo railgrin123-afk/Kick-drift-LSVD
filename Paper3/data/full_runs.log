@@ -1,0 +1,93 @@
+  T1: 2/20 jobs, 21 s
+  T1: 4/20 jobs, 22 s
+  T1: 6/20 jobs, 43 s
+  T1: 8/20 jobs, 45 s
+  T1: 10/20 jobs, 64 s
+  T1: 12/20 jobs, 65 s
+  T1: 14/20 jobs, 90 s
+  T1: 16/20 jobs, 91 s
+  T1: 18/20 jobs, 112 s
+  T1: 20/20 jobs, 113 s
+saved T1
+T1: stable 90 (per seed [4, 4, 4, 5, 5, 5, 5, 5, 2, 3, 5, 7, 5, 4, 6, 5, 4, 4, 4, 4]), found (b) 90, (c) 90; seed-0 island share 0.1045; unpredicted regions 186
+t1: 1.9 min
+  T2b: 7/70 jobs, 8 s
+  T2b: 14/70 jobs, 15 s
+  T2b: 21/70 jobs, 22 s
+  T2b: 28/70 jobs, 30 s
+  T2b: 35/70 jobs, 36 s
+  T2b: 42/70 jobs, 43 s
+  T2b: 49/70 jobs, 51 s
+  T2b: 56/70 jobs, 58 s
+/home/user/Kick-drift-LSVD/Paper3/python/p3_core.py:147: RuntimeWarning: overflow encountered in add
+  t = a * a + b * b + c * c + d * d
+/home/user/Kick-drift-LSVD/Paper3/python/p3_core.py:147: RuntimeWarning: overflow encountered in add
+  t = a * a + b * b + c * c + d * d
+/home/user/Kick-drift-LSVD/Paper3/python/p3_core.py:147: RuntimeWarning: overflow encountered in multiply
+  t = a * a + b * b + c * c + d * d
+/home/user/Kick-drift-LSVD/Paper3/python/p3_core.py:147: RuntimeWarning: overflow encountered in multiply
+  t = a * a + b * b + c * c + d * d
+/home/user/Kick-drift-LSVD/Paper3/python/p3_core.py:147: RuntimeWarning: overflow encountered in add
+  t = a * a + b * b + c * c + d * d
+  T2b: 63/70 jobs, 66 s
+/home/user/Kick-drift-LSVD/Paper3/python/p3_core.py:147: RuntimeWarning: overflow encountered in multiply
+  t = a * a + b * b + c * c + d * d
+/home/user/Kick-drift-LSVD/Paper3/python/p3_core.py:147: RuntimeWarning: overflow encountered in add
+  t = a * a + b * b + c * c + d * d
+/home/user/Kick-drift-LSVD/Paper3/python/p3_core.py:147: RuntimeWarning: overflow encountered in multiply
+  t = a * a + b * b + c * c + d * d
+  T2b: 70/70 jobs, 73 s
+saved T2
+T2: downhill 4.765 +- 0.066 vs Rice 4.718 (sampled 4.718); stable by g: ['0.25: 4.765+-0.066 vs 4.718', '0.5: 4.765+-0.066 vs 4.718', '1: 4.765+-0.066 vs 4.718', '2: 4.765+-0.066 vs 4.718', '3: 4.765+-0.066 vs 4.710', '4: 4.650+-0.073 vs 4.594', '5: 4.325+-0.083 vs 4.260', '6: 3.850+-0.092 vs 3.784', '8: 2.790+-0.092 vs 2.821', '10: 2.080+-0.090 vs 2.084', '12: 1.585+-0.086 vs 1.571']
+T2 lc: [(0.025, 9.23, np.float64(9.214), np.float64(0.16)), (0.05, 4.765, np.float64(4.718), np.float64(0.72)), (0.1, 2.355, np.float64(2.483), np.float64(-3.41))]
+T2b: [(0.5, 19.67, 13.41), (1, 7.76, 6.17), (2, 4.79, 4.35), (3, 3.63, 3.26), (4, 2.88, 2.49), (6, 1.75, 1.56), (8, 0.64, 0.56)]
+t2: 1.2 min
+  T3: 3/30 jobs, 10 s
+  T3: 6/30 jobs, 20 s
+  T3: 9/30 jobs, 31 s
+  T3: 12/30 jobs, 33 s
+  T3: 15/30 jobs, 43 s
+  T3: 18/30 jobs, 55 s
+  T3: 21/30 jobs, 63 s
+  T3: 24/30 jobs, 66 s
+  T3: 27/30 jobs, 74 s
+  T3: 30/30 jobs, 80 s
+saved T3
+T3: annealed rate 0.1086 +- 0.0007, P(100) 5.53e-06; quenched P {60: '0.0075', 100: '0.0052', 200: '0.0029', 1000: '0.0010'}, exponent -0.695 +- 0.048, island {'100-200': '0.0776', '250-500': '0.0589', '500-1000': '0.0516'}
+t3: 1.3 min
+  T4: 33/334 jobs, 46 s
+  T4: 66/334 jobs, 78 s
+  T4: 99/334 jobs, 108 s
+  T4: 132/334 jobs, 140 s
+  T4: 165/334 jobs, 171 s
+  T4: 198/334 jobs, 204 s
+  T4: 231/334 jobs, 240 s
+  T4: 264/334 jobs, 273 s
+  T4: 297/334 jobs, 310 s
+  T4: 330/334 jobs, 342 s
+  T4: 334/334 jobs, 363 s
+saved T4
+T4 g1: r 0.663 [0.6038172047714796, 0.7161277443164062], A 0.1016, lam 0.1550, r/lam 4.28, gone at M=16, shares ['1:6.3127', '2:2.5610', '3:0.9382', '4:0.6788', '5:0.3869', '6:0.1571', '8:0.0536', '10:0.0232', '12:0.0065', '16:0.0008', '0:0.0000']
+T4 g2: r 1.245 [0.8672758735920535, 1.4614699230784676], A 0.1342, lam 0.2559, r/lam 4.86, gone at M=6, shares ['1:4.3505', '2:0.8923', '3:0.2235', '4:0.1118', '5:0.0397', '6:0.0186', '8:0.0003', '10:0.0010', '12:0.0004', '16:0.0001', '0:0.0000']
+T4 product: ['0.503', '0.529', '0.559', '0.567', '0.495', '0.389', '0.305', '0.255', '0.232', '0.219', '0.207', '0.191', '0.172', '0.154', '0.138', '0.124']
+t4: 6.1 min
+  T7: 72/720 jobs, 71 s
+  T7: 144/720 jobs, 142 s
+  T7: 216/720 jobs, 214 s
+  T7: 288/720 jobs, 284 s
+  T7: 360/720 jobs, 361 s
+  T7: 432/720 jobs, 439 s
+  T7: 504/720 jobs, 526 s
+  T7: 576/720 jobs, 618 s
+  T7: 648/720 jobs, 698 s
+  T7: 720/720 jobs, 778 s
+T7 g g=0.5 lc=0.05: r 0.425 [0.397 0.45 ] lam 0.0967 r/lam 4.39 [4.1  4.65]
+T7 g g=0.75 lc=0.05: r 0.540 [0.506 0.586] lam 0.1270 r/lam 4.25 [3.98 4.62]
+T7 g g=1 lc=0.05: r 0.652 [0.593 0.711] lam 0.1549 r/lam 4.21 [3.83 4.59]
+T7 g g=1.5 lc=0.05: r 0.978 [0.856 1.053] lam 0.2068 r/lam 4.73 [4.14 5.09]
+T7 g g=2 lc=0.05: r 1.245 [1.099 1.463] lam 0.2559 r/lam 4.86 [4.29 5.72]
+T7 g g=3 lc=0.05: r 1.575 [1.378 2.239] lam 0.3488 r/lam 4.51 [3.95 6.42]
+T7 lc g=1 lc=0.025: r 0.652 [0.614 0.69 ] lam 0.1551 r/lam 4.20 [3.97 4.45]
+T7 lc g=1 lc=0.1: r 0.648 [0.585 0.715] lam 0.1547 r/lam 4.19 [3.78 4.63]
+saved T7
+t7: 13.0 min

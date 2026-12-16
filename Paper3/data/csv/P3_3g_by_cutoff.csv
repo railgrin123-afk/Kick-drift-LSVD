@@ -1,0 +1,13 @@
+cutoff,quantity,share (%),SE (%)
+S <= 1.5,island material seen at cycle 400,1.18254,0.178102
+S <= 1.5,island material seen at cycle 60,4.35384,0.588166
+S <= 1.5,missed by a snapshot at cycle 20,57.8768,1.63744
+S <= 1.5,still low 5 cycles after cycle 20,11.096,1.851
+S <= 2.0,island material seen at cycle 400,3.03448,0.557897
+S <= 2.0,island material seen at cycle 60,10.6479,1.01864
+S <= 2.0,missed by a snapshot at cycle 20,45.7038,0.974396
+S <= 2.0,still low 5 cycles after cycle 20,28.7591,1.51194
+S <= 3.0,island material seen at cycle 400,6.06952,0.915199
+S <= 3.0,island material seen at cycle 60,20.3937,1.78599
+S <= 3.0,missed by a snapshot at cycle 20,36.7814,0.970808
+S <= 3.0,still low 5 cycles after cycle 20,40.9875,1.77317

@@ -1,0 +1,10 @@
+correlation length lc (x frame),stable points per frame (mean),SE,prediction from the kick alone,kick
+0.025,9.23,0.0963427,9.21421,"script kick, 200 seeds"
+0.05,4.765,0.0657303,4.71771,"script kick, 200 seeds"
+0.1,2.355,0.0374417,2.48257,"script kick, 200 seeds"
+0.025,9.2005,0.0283205,9.21421,"script kick, 2000 seeds"
+0.05,4.6945,0.0194621,4.71771,"script kick, 2000 seeds"
+0.1,2.4115,0.0120273,2.48257,"script kick, 2000 seeds"
+0.025,9.181,0.0356406,9.21421,"Gaussian kick, same spectrum, 2000 seeds"
+0.05,4.6825,0.0253608,4.71771,"Gaussian kick, same spectrum, 2000 seeds"
+0.1,2.464,0.0173061,2.48257,"Gaussian kick, same spectrum, 2000 seeds"

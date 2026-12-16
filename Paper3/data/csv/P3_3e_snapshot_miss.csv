@@ -1,0 +1,16 @@
+kick,cycle N,missed by the snapshot (%),SE (%),tracers with S <= 2 within N-2..N+2
+fresh kick (annealed),5,56.6745,0.822999,4640487
+fresh kick (annealed),10,54.6464,0.443023,1475578
+fresh kick (annealed),20,55.0367,0.31028,312535
+fresh kick (annealed),30,54.4739,0.277556,90720
+fresh kick (annealed),40,54.7207,0.585727,29427
+repeated kick (quenched),5,56.8471,0.962645,1136292
+repeated kick (quenched),10,50.5675,1.15182,387442
+repeated kick (quenched),20,45.7038,0.974396,122508
+repeated kick (quenched),30,40.9891,1.1111,65356
+repeated kick (quenched),40,40.3387,1.24184,44170
+sine kick (cosine),5,45.1491,0.00269138,1410559
+sine kick (cosine),10,23.3797,0.0044661,448055
+sine kick (cosine),20,38.351,0.00635749,232187
+sine kick (cosine),30,33.4433,0.0163421,160017
+sine kick (cosine),40,20.1808,0.0414172,132105
