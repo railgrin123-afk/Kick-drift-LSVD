@@ -1,7 +1,7 @@
 %% paper3.m -- Paper 3: check every claim about the kick-drift map (MATLAB version)
 %
 % The MATLAB twin of Paper3/python (p3_core, p3_tests, p3_t5, p3_wave, p3_figs). Written from
-% kick_drift_stage3.m and PAPER3_CLAUDE_CODE_PROMPT.md; kick_drift_stage3.m is not edited.
+% kick_drift_stage3.m and PAPER3_CLAUDE_CODE_PROMPT.md.
 % Copied from it unchanged (end of this file): randpot1d_getFFT, randpot1d_four, s2_kicks,
 % kd3_sigma, kd3_band_rows (without its picture print), kd3_find_branches, kd3_runs_of,
 % kd3_clean, kd3_exact_line, kd3_searchsorted, the A7 functions (kd3_a7_fields,
@@ -2361,8 +2361,9 @@ p3_save(f, S3, P3, 'P3_7b_rate_over_lambda', {'kick strength', 'lc', 'a_rms', 'r
 end
 
 %% ======================================================================== copied from kick_drift_stage3.m
-% Copied from stage3/matlab/kick_drift_stage3.m without changes, except one line in
-% kd3_find_branches marked PAPER 3 FIX (a row/column error; see REPORT.md).
+% Copied from stage3/matlab/kick_drift_stage3.m without changes. One line in kd3_find_branches,
+% marked PAPER 3 FIX, was a row/column error in Stage 3 when copied; it is now fixed the same
+% way in kick_drift_stage3.m (REPORT.md, section 5.8).
 
 function F = randpot1d_getFFT(c)
     f = fft(ifftshift(c(:).'));
@@ -2446,10 +2447,10 @@ for t = 1:T - 1                                            % runs of consecutive
     ib = first(t + 1) + (0:cnt(t + 1) - 1).';
     ov = (sx(ib).' <= ex(ia) + 1) & (sx(ia) <= ex(ib).' + 1);
     [i, j] = find(ov);
-    E{t} = [ia(i(:)), ib(j(:))];   % PAPER 3 FIX (the one change to this copy): Stage 3 has
-                                   % [ia(i), ib(j)], which errors when moment t has one run and
-                                   % t + 1 two or more touching it (find on a row returns rows,
-                                   % ia(i) is then a row and ib(j) a column)
+    E{t} = [ia(i(:)), ib(j(:))];   % PAPER 3 FIX: Stage 3 had [ia(i), ib(j)], which errors when
+                                   % moment t has one run and t + 1 two or more touching it (find
+                                   % on a row returns rows, ia(i) is then a row and ib(j) a column).
+                                   % Now fixed the same way in kick_drift_stage3.m.
 end
 iE = find(ex == nb);  iS = find(sx == 1);                  % the seam: strip nb touches strip 1
 if ~isempty(iE) && ~isempty(iS)

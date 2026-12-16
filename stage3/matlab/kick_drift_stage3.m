@@ -8340,7 +8340,7 @@ for t = 1:T - 1                                            % runs of consecutive
     ib = first(t + 1) + (0:cnt(t + 1) - 1).';
     ov = (sx(ib).' <= ex(ia) + 1) & (sx(ia) <= ex(ib).' + 1);
     [i, j] = find(ov);
-    E{t} = [ia(i), ib(j)];
+    E{t} = [ia(i(:)), ib(j(:))];       % (:): with one run at moment t, ov is a row and find returns rows
 end
 iE = find(ex == nb);  iS = find(sx == 1);                  % the seam: strip nb touches strip 1
 if ~isempty(iE) && ~isempty(iS)

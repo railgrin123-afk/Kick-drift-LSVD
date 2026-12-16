@@ -24,7 +24,7 @@ Every number here comes from the Python runs in `Paper3/python`: 20 seeds for T1
 - **T7 holds, with a soft spot.**
   - r/λ = 4.49 across kick strengths 0.5–3, largest deviation 8.2%, so "constant within ±15%" passes.
   - The fits at strengths 2 and 3 rest on 5 and 2 points of M. Moving the 3-SE inclusion cut to 2.5 or 3.5 SE pushes the deviation to 13.5% or 14.9%, and the ratio then rises with strength (section 4.3).
-- **Bug found in Stage 3.** `kd3_find_branches` in `kick_drift_stage3.m` has a row/column bug (section 5.8). Run unchanged on 12 real band maps, it stopped with an error on 1 of them. Every Stage 3 branch table goes through it, not only A7–A9. It is fixed in the Paper 3 copy only; `kick_drift_stage3.m` was not edited.
+- **Bug found in Stage 3.** `kd3_find_branches` in `kick_drift_stage3.m` has a row/column bug (section 5.8). Run unchanged on 12 real band maps, it stopped with an error on 1 of them. Every Stage 3 branch table goes through it, not only A7–A9. The one-line fix is now in both `paper3.m` and `kick_drift_stage3.m`. The bug could only stop a run, never change one, so Stage 3 results from runs that finished are unaffected.
 - **`paper3_code.zip` was not found anywhere in the project.** `reference/` is empty, so every disagreement was traced from the definitions instead.
 
 ## Words used once here and never on the figures
@@ -452,7 +452,9 @@ The prompt asks for Stage 3's A7 run with `S3.MODES = {'annealed','quenched'}` a
   - A7's exact-line branches (line 11838).
 
   So any Stage 3 run that builds branch tables can stop on it, not only A7–A9. The chance grows with the number of maps. The T5 full run alone has 60 band maps (10 seeds × 3 bands × 2 kicks) of 40 cycles each. If the rate of 1 in 12 holds, a run of 60 maps hits the bug with probability 1 − (11/12)⁶⁰ ≈ 99.5%. That rate comes from 12 maps, so it is rough.
-- **Fix.** `[ia(i(:)), ib(j(:))]`. It is applied in `paper3.m` (marked `PAPER 3 FIX`) but **not** in `kick_drift_stage3.m`, which this task does not edit. It is a one-line change there.
+- **Fix.** `[ia(i(:)), ib(j(:))]`, in `paper3.m` (marked `PAPER 3 FIX`) and, at the user's request after this report was first written, in `kick_drift_stage3.m` line 8343. It is the only change to that file.
+  - The edited Stage 3 function runs on all 12 maps, including the one that stopped. Its labels and branch times equal the Paper 3 copy's on every map.
+  - The fix changes nothing where the old line worked: if both sides were already columns, or both 1 × 1, the two forms give the same matrix, and with no touching runs both add no rows. So every Stage 3 run that finished before the fix stands as it was.
 
 ### 5.9 Missing reference code
 

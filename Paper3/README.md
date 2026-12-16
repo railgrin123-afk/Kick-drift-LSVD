@@ -98,7 +98,7 @@ One script. Open it, set the settings block at the top, and run it.
 - the A7 functions (`kd3_a7_*`, `kd3_km_*`);
 - `kd3_palette`, `kd3_style`, `kd3_fig`, `kd3_save` and their helpers.
 
-`kick_drift_stage3.m` itself is not edited. One copied line differs from Stage 3: it is marked `PAPER 3 FIX` in `kd3_find_branches`. Stage 3's version throws an error when one moment of a branch map has a single run and the next has two or more touching it. That bug is also in `kick_drift_stage3.m`; see REPORT.md, section 5.
+One copied line, marked `PAPER 3 FIX` in `kd3_find_branches`, fixes a bug that Paper 3 found in Stage 3. Stage 3's version threw an error when one moment of a branch map had a single run and the next had two or more touching it. The same one-line fix was then applied to `kick_drift_stage3.m`, so the copy and Stage 3 now agree (REPORT.md, section 5.8).
 
 ### Octave smoke test (not a MATLAB run)
 
