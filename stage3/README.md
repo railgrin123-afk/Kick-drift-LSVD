@@ -29,7 +29,13 @@ stage3/kdpy/
   plots.py             one function per figure
   checks.py            reference numbers, tolerances, PASS / FAIL / SKIP
   run_all.py           one simulation pass per (mode, seed) feeds every analysis; ProcessPoolExecutor
+  a10_growth.py        A10  algebraic or exponential stretching; stand-alone (not in run_all), twin of
+                            the MATLAB kd3_a10_* block
 ```
+
+### A10 (growth laws), stand-alone
+
+`python -m kdpy.a10_growth` from `stage3/`: per ray and medium (annealed, quenched, cosine) the growth of S against free flight S_drift(N) = (sqrt(4 + (N Tau)^2) + N Tau) / 2, shares below m * S_drift, finite-time exponents, a per-ray algebraic / exponential / bounded / unclear class, fixed points of the frozen kick, and P7's branch chance against ln(S / S_drift). ln S comes from the MATLAB run files (`--runs`, default `figures_stage3/runs`, `tr.lnS`) when they hold it, otherwise it is simulated here. Reading MATLAB -v7.3 files needs `h5py`; without it every run is simulated and the branch-chance part is skipped. `--njit` must equal the MATLAB run's `S3.PHYS.nJit` (default: 25,600). Output: PNG + CSV per figure, `a10_results.npz` and `checks_a10.csv` in `--out` (default `figures_stage3/python_a10`). Untested: `py_compile` only.
 
 ## Run order
 
