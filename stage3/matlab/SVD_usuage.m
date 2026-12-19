@@ -753,8 +753,8 @@ S3.A10_DRIFT_MULT  = [1 2];          % shares with S_N <= m * S_drift(N)
 S3.A10_HIST_N      = [5 10 20 40 60];        % cycles whose ln S / N is histogrammed (A10d)
 S3.A10_FIT         = [20 60];        % per-ray fit window (cycles)
 S3.A10_RATE_WIN    = [20 60];        % decay-rate window for the shares
-S3.A10_MARGIN      = 0.1;            % relative RSS margin to call a ray exponential or algebraic
-S3.A10_P_FLAT      = 0.3;            % algebraic slope below this (and small S) = bounded
+S3.A10_P_MAX       = 2;              % fitted p (ln S against ln N) above this = exponential, else free-flight-like
+S3.A10_P_FLAT      = 0.3;            % fitted p below this (and small S) = bounded
 S3.A10_BOUNDED_S   = 4;              % max S over the window for "bounded"
 S3.A10_LAM_MIN     = 0.02;           % smallest fitted exponent called exponential
 % ---- Stage 3: the main script's own constants, copied here (never retyped) ----
@@ -13098,9 +13098,10 @@ end
 % A10  algebraic or exponential stretching. Free flight alone has the stability matrix
 %      [1 N*Tau; 0 1], whose stretch S_drift(N) = (sqrt(4 + (N*Tau)^2) + N*Tau) / 2 grows like N
 %      (shear); a chaotic ray grows like e^(lambda N). Per ray and per medium: percentiles of
-%      ln S, shares below m * S_drift, finite-time exponents, a per-ray fit of both growth laws,
-%      fixed points of the frozen kick (quenched, cosine), and P7's branch chance against
-%      u = ln S - ln S_drift(t) (annealed, from the run files).
+%      ln S, shares below m * S_drift, finite-time exponents, a per-ray class from the fitted slope
+%      p of ln S against ln N (free flight: p ~ 1; exponential: p grows with N), fixed points of
+%      the frozen kick (quenched, cosine), and P7's branch chance against u = ln S - ln S_drift(t)
+%      (annealed, from the run files).
 % Runs only with S3.A10_ONLY = true (kd3_main): ln S of the tracer rays from runs/<mode>_seed<k>.mat
 % where a full run saved it (tr.lnS), otherwise from kd3_a10_tracers on the kicks kd3_simulate makes.
 
@@ -13109,7 +13110,7 @@ function S3 = kd3_a10_defaults(S3)
 d = struct('A10_ONLY', false, 'A10_MODES', {{'annealed', 'quenched', 'cosine'}}, 'A10_SEEDS', 0:4, ...
            'A10_CYCLES', 60, 'A10_PCT', [1 5 10 25 50 75 90], 'A10_DRIFT_MULT', [1 2], ...
            'A10_HIST_N', [5 10 20 40 60], 'A10_FIT', [20 60], 'A10_RATE_WIN', [20 60], ...
-           'A10_MARGIN', 0.1, 'A10_P_FLAT', 0.3, 'A10_BOUNDED_S', 4, 'A10_LAM_MIN', 0.02);
+           'A10_P_MAX', 2, 'A10_P_FLAT', 0.3, 'A10_BOUNDED_S', 4, 'A10_LAM_MIN', 0.02);
 f = fieldnames(d);
 for i = 1:numel(f)
     if ~isfield(S3, f{i}), S3.(f{i}) = d.(f{i}); end
@@ -13137,6 +13138,7 @@ if any(S3.A10_HIST_N < 1 | S3.A10_HIST_N > C)
 end
 if any(S3.A10_DRIFT_MULT <= 0), error('Stage 3: S3.A10_DRIFT_MULT must be positive.'); end
 if any(S3.A10_PCT <= 0 | S3.A10_PCT >= 100), error('Stage 3: S3.A10_PCT must lie between 0 and 100.'); end
+if ~(S3.A10_P_MAX > S3.A10_P_FLAT), error('Stage 3: S3.A10_P_MAX must be larger than S3.A10_P_FLAT.'); end
 end
 
 function s = kd3_a10_sdrift(N, Tau)
@@ -13158,12 +13160,13 @@ rd = fullfile(S3.FOLDER, 'runs');
 rfile = fullfile(S3.FOLDER, 'stage3_results.mat');
 fprintf('A10 (algebraic or exponential stretching): %s; seeds %s (cosine: seed %d only); %d cycles.\n', ...
         strjoin(S3.A10_MODES, ', '), mat2str(S3.A10_SEEDS), S3.A10_SEEDS(1), C);
-% checks that need no run: zero kick and the classifier on made-up rays
+% checks that need no run: zero kick and the classifier on made-up rays (exact and noisy)
 Z = struct();
 [Z.zero, Z.zero_n] = kd3_a10_zero_kick(S3, ph);
 Z.sd3 = kd3_a10_sdrift(3, ph.Tau);
 Nc = 20:60;
-Z.cls = kd3_a10_classify([0.15 * Nc; log(kd3_a10_sdrift(Nc, ph.Tau)); 0.1 * sin(Nc)], Nc, S3, 0.1);
+Z.cls = kd3_a10_classify([0.15 * Nc; log(kd3_a10_sdrift(Nc, ph.Tau)); 0.1 * sin(Nc)], Nc, S3);
+Z.noise = kd3_a10_noise_check(S3);
 Z.share = NaN(1, 2);  Z.share_how = '';
 Z.share_why = 'needs annealed seed 0 in S3.A10_MODES and S3.A10_SEEDS';
 Z.loader = NaN;  Z.loader_why = Z.share_why;
@@ -13335,9 +13338,10 @@ function P = kd3_a10_seed(lnS, mode, seed, S3, ph)
 %   (b) share with S_N <= m * S_drift(N) for every m in A10_DRIFT_MULT, and share with S_N <= 2
 %   (c) finite-time exponents ln S_N / N at A10_HIST_N: counts on edges -0.05:0.005:0.40 (values
 %       outside counted apart), and the median
-%   (d) per-ray fits over A10_FIT: ln S = c1 + lambda N and ln S = c2 + p ln N; class shares for
-%       the margins 0.05, 0.1, 0.2 and A10_MARGIN; the class of every ray kept for the first seed
-%       of A10_SEEDS (seed 0 by default)
+%   (d) per-ray fits over A10_FIT: ln S = c1 + lambda N (rssE) and ln S = c2 + p ln N (rssA);
+%       classes from p and lambda (kd3_a10_rule; rssE / rssA are kept, not used); class shares for
+%       p_max = 1.5, 2, 3 and A10_P_MAX; for the first seed of A10_SEEDS (seed 0 by default) the
+%       class and lambda, p, rssE, rssA of every ray
 %   (e) quenched and cosine: fixed points of the frozen kick (kd3_a10_fixed_points)
 lnS = double(lnS);
 [n, C1] = size(lnS);  C = C1 - 1;  N = 0:C;
@@ -13375,23 +13379,34 @@ end
 % (d)
 Nf = S3.A10_FIT(1):S3.A10_FIT(2);
 P.fit_win = S3.A10_FIT;
-mg = unique([0.05 0.1 0.2 S3.A10_MARGIN]);
-P.margins = mg;
-P.margin_main = find(abs(mg - S3.A10_MARGIN) < 1e-12, 1);
+pm = unique([1.5 2 3 S3.A10_P_MAX]);
+P.pmax = pm;
+P.pmax_main = find(abs(pm - S3.A10_P_MAX) < 1e-12, 1);
 [lam, pp, rE, rA, ym] = kd3_a10_fits(lnS(:, Nf + 1), Nf);
-P.class_n = zeros(4, numel(mg));
-for j = 1:numel(mg)
-    c = kd3_a10_rule(lam, pp, rE, rA, ym, S3, mg(j));
+P.class_n = zeros(4, numel(pm));
+for j = 1:numel(pm)
+    c = kd3_a10_rule(lam, pp, ym, S3, pm(j));
     P.class_n(:, j) = accumarray(double(c), 1, [4 1]);
-    if j == P.margin_main, cm = c; end
+    if j == P.pmax_main, cm = c; end
 end
 P.class_share = P.class_n / n;
-P.class_lam_med = NaN(1, 4);  P.class_p_med = NaN(1, 4);   % main margin: median fitted lambda, p per class
+% at A10_P_MAX, per class: median fitted lambda, p, rssE, rssA and the share with rssE < rssA
+P.class_lam_med = NaN(1, 4);  P.class_p_med = NaN(1, 4);
+P.class_rssE_med = NaN(1, 4);  P.class_rssA_med = NaN(1, 4);  P.class_E_better = NaN(1, 4);
 for k = 1:4
-    if any(cm == k), P.class_lam_med(k) = median(lam(cm == k));  P.class_p_med(k) = median(pp(cm == k)); end
+    m = cm == k;
+    if any(m)
+        P.class_lam_med(k) = median(lam(m));  P.class_p_med(k) = median(pp(m));
+        P.class_rssE_med(k) = median(rE(m));  P.class_rssA_med(k) = median(rA(m));
+        P.class_E_better(k) = mean(rE(m) < rA(m));
+    end
 end
-P.map = [];
-if seed == S3.A10_SEEDS(1), P.map = cm; end
+P.E_better = mean(rE < rA);                     % all rays: the exponential fit has the smaller residual
+P.map = [];  P.map_fit = [];
+if seed == S3.A10_SEEDS(1)
+    P.map = cm;
+    P.map_fit = single([lam, pp, rE, rA]);      % per ray: lambda, p, rssE, rssA over A10_FIT
+end
 % (e)
 P.fp = [];
 if any(strcmp(mode, {'quenched', 'cosine'}))
@@ -13414,21 +13429,46 @@ rssA = max(syy - sxyA.^2 / sxxA, 0);
 ymax = max(Y, [], 2);
 end
 
-function c = kd3_a10_rule(lam, p, rssE, rssA, ymax, S3, margin)
-% class of every ray, the first rule that holds: 1 bounded (p < A10_P_FLAT and max ln S <
-% ln A10_BOUNDED_S), 2 algebraic (rssA < (1 - margin) rssE and p >= A10_P_FLAT), 3 exponential
-% (rssE < (1 - margin) rssA and lam > A10_LAM_MIN), 4 unclear
+function c = kd3_a10_rule(lam, p, ymax, S3, pmax)
+% class of every ray from p (the fitted slope of ln S against ln N over A10_FIT; free flight has
+% p ~ 1, exponential growth lambda N has p ~ lambda N) and lambda; the residuals are not used:
+%   1 bounded           p < A10_P_FLAT and max ln S over the window < ln A10_BOUNDED_S
+%   2 free-flight-like  A10_P_FLAT <= p <= pmax
+%   3 exponential       p > pmax and lam > A10_LAM_MIN
+%   4 unclear           everything else (p < A10_P_FLAT with large S; p > pmax with small lam; NaN)
+% pmax: A10_P_MAX by default; other values give the sensitivity shares. The three sets are disjoint.
+if nargin < 5 || isempty(pmax), pmax = S3.A10_P_MAX; end
 c = 4 * ones(numel(lam), 1, 'int8');
-ex = rssE < (1 - margin) * rssA & lam > S3.A10_LAM_MIN;
-al = rssA < (1 - margin) * rssE & p >= S3.A10_P_FLAT;
+ex = p > pmax & lam > S3.A10_LAM_MIN;
+ff = p >= S3.A10_P_FLAT & p <= pmax;
 bo = p < S3.A10_P_FLAT & ymax < log(S3.A10_BOUNDED_S);
-c(ex) = 3;  c(al) = 2;  c(bo) = 1;                    % later assignments win: bounded, then algebraic
+c(ex) = 3;  c(ff) = 2;  c(bo) = 1;
 end
 
-function c = kd3_a10_classify(Y, Ns, S3, margin)
-% kd3_a10_fits then kd3_a10_rule (the classifier check uses it on made-up rays)
-[lam, p, rE, rA, ym] = kd3_a10_fits(Y, Ns);
-c = kd3_a10_rule(lam, p, rE, rA, ym, S3, margin);
+function c = kd3_a10_classify(Y, Ns, S3, pmax)
+% kd3_a10_fits then kd3_a10_rule (the classifier checks use it on made-up rays)
+if nargin < 4, pmax = []; end
+[lam, p, ~, ~, ym] = kd3_a10_fits(Y, Ns);
+c = kd3_a10_rule(lam, p, ym, S3, pmax);
+end
+
+function sh = kd3_a10_noise_check(S3)
+% check A10-classifier-noise: the classifier (A10_FIT, A10_P_FLAT, A10_P_MAX, A10_LAM_MIN,
+% A10_BOUNDED_S) on two sets of 20,000 made-up rays over cycles 0..A10_FIT(2):
+%   random walks  ln S_0 = 0, ln S_N = ln S_(N-1) + step, steps normal with mean 0.15 and
+%                 variance 0.164                         -> sh(1) = share called exponential
+%   free flight   ln S_N = ln(N/4 + 1) + 0.15 sin(1.3 N + phase), phase uniform in [0, 2 pi)
+%                                                        -> sh(2) = share called free-flight-like
+% Own stream (mt19937ar, seed 10); the global stream is untouched.
+rs = RandStream('mt19937ar', 'Seed', 10);
+nr = 20000;  Nmax = S3.A10_FIT(2);  Nf = S3.A10_FIT(1):S3.A10_FIT(2);  N = 0:Nmax;
+Y = [zeros(nr, 1), cumsum(0.15 + sqrt(0.164) * randn(rs, nr, Nmax), 2)];
+c = kd3_a10_classify(Y(:, Nf + 1), Nf, S3);
+sh = [mean(c == 3), NaN];
+phs = 2 * pi * rand(rs, nr, 1);
+Y = log(N / 4 + 1) + 0.15 * sin(1.3 * N + phs);
+c = kd3_a10_classify(Y(:, Nf + 1), Nf, S3);
+sh(2) = mean(c == 2);
 end
 
 function dp = kd3_a10_frozen_kick(mode, seed, S3)
@@ -13538,6 +13578,13 @@ Nf = S3.A10_FIT(1):S3.A10_FIT(2);
 y = o.pct_mean(im, Nf + 1);
 o.med_lam = kd3_slope(Nf, y);   o.med_lam_c = mean(y) - o.med_lam * mean(Nf);
 o.med_p = kd3_slope(log(Nf), y);  o.med_p_c = mean(y) - o.med_p * mean(log(Nf));
+% growth ratio of the median: [ln S(60) - ln S(30)] / [ln S(30) - ln S(15)]; 2 exponential, 1 algebraic
+o.med_ratio = NaN;  o.med_ratio_seed = NaN(1, ns);
+if o.C >= 60
+    gr = @(y) (y(61) - y(31)) / (y(31) - y(16));
+    o.med_ratio = gr(o.pct_mean(im, :));
+    for i = 1:ns, o.med_ratio_seed(i) = gr(Ps{i}.pct(im, :)); end
+end
 % (b) shares and their decay rates (slope of ln share over A10_RATE_WIN, zeros skipped)
 o.mult = p1.mult;
 SD = cellfun(@(p) p.share_drift, Ps, 'UniformOutput', false);  SD = cat(3, SD{:});
@@ -13562,17 +13609,19 @@ o.dens = H / (ns * o.n * 0.005);
 o.out_share = HO / (ns * o.n);
 o.med_ftle = cell2mat(cellfun(@(p) p.med_ftle, Ps(:), 'UniformOutput', false));
 o.med_ftle_m = mean(o.med_ftle, 1);  o.med_ftle_lo = min(o.med_ftle, [], 1);  o.med_ftle_hi = max(o.med_ftle, [], 1);
-% (d) class shares: mean and sd over seeds, every margin
-o.margins = p1.margins;  o.margin_main = p1.margin_main;
+% (d) class shares: mean and sd over seeds, every p_max; fit summaries at A10_P_MAX (mean over seeds)
+o.pmax = p1.pmax;  o.pmax_main = p1.pmax_main;
 CS = cellfun(@(p) p.class_share, Ps, 'UniformOutput', false);  CS = cat(3, CS{:});
 o.class_seed = CS;
 o.class_m = mean(CS, 3);
 if ns > 1, o.class_sd = std(CS, 0, 3); else, o.class_sd = NaN(size(o.class_m)); end
-o.class_lam_med = mean(cell2mat(cellfun(@(p) p.class_lam_med, Ps(:), 'UniformOutput', false)), 1, 'omitnan');
-o.class_p_med = mean(cell2mat(cellfun(@(p) p.class_p_med, Ps(:), 'UniformOutput', false)), 1, 'omitnan');
-o.map = [];  o.map_seed = NaN;
+for f = {'class_lam_med', 'class_p_med', 'class_rssE_med', 'class_rssA_med', 'class_E_better'}
+    o.(f{1}) = mean(cell2mat(cellfun(@(p) p.(f{1}), Ps(:), 'UniformOutput', false)), 1, 'omitnan');
+end
+o.E_better = cellfun(@(p) p.E_better, Ps);
+o.map = [];  o.map_fit = [];  o.map_seed = NaN;
 for i = 1:ns
-    if ~isempty(Ps{i}.map), o.map = Ps{i}.map;  o.map_seed = Ps{i}.seed;  break; end
+    if ~isempty(Ps{i}.map), o.map = Ps{i}.map;  o.map_fit = Ps{i}.map_fit;  o.map_seed = Ps{i}.seed;  break; end
 end
 % (e) fixed points (quenched, cosine)
 o.fp = cellfun(@(p) p.fp, Ps, 'UniformOutput', false);
@@ -13592,7 +13641,9 @@ end
 function g = kd3_a10_pool_f(Ps, S3)
 % A10(f) over the seeds whose run files hold A3's data: counts and hits pooled (bands and seeds,
 % as P7), chance per bin where the pooled count reaches S3.P7_MIN, halfway u and halfway ln S
-% per window from kd3_halfway (unchanged; for u it returns e^u, so halfway u = ln of it).
+% per window from kd3_halfway (unchanged; P7 uses it). Its start and floor levels (ln S < 1,
+% 6 < ln S < 9) are for ln S, so u is shifted by c0 = mean ln S_drift(t) over t = 12..24 first:
+% half_u = ln(kd3_halfway(pu, ucen + c0)) - c0, half_ratio = e^half_u (S / S_drift at the halfway).
 ok = cellfun(@(p) isfield(p, 'f') && isempty(p.f.why), Ps);
 whys = unique(cellfun(@(p) p.f.why, Ps(~ok), 'UniformOutput', false));
 g = struct('why', '', 'seeds', cellfun(@(p) p.seed, Ps(ok)), 'seeds_missing', cellfun(@(p) p.seed, Ps(~ok)), ...
@@ -13610,6 +13661,7 @@ g.keys = keys;  g.missing = f1.missing;  g.W = f1.W;  g.Cf = f1.Cf;
 g.uedges = f1.uedges;  g.ledges = f1.ledges;
 g.ucen = 0.5 * (g.uedges(1:end - 1) + g.uedges(2:end));
 g.lcen = 0.5 * (g.ledges(1:end - 1) + g.ledges(2:end));
+g.c0 = mean(log(kd3_a10_sdrift(12:24, S3.PHYS.Tau)));
 g.nu = 0;  g.nl = 0;  g.hu = 0;  g.hl = 0;  g.n_caustics = 0;
 for i = 1:numel(F)
     g.nu = g.nu + F{i}.f.nu;  g.nl = g.nl + F{i}.f.nl;
@@ -13624,8 +13676,8 @@ for d = 1:nd
         pu = reshape(g.hu(d, j, :), 1, []) ./ max(g.nu(j, :), 1);  pu(g.nu(j, :) < S3.P7_MIN) = NaN;
         pl = reshape(g.hl(d, j, :), 1, []) ./ max(g.nl(j, :), 1);  pl(g.nl(j, :) < S3.P7_MIN) = NaN;
         g.pu(d, j, :) = reshape(pu, 1, 1, []);  g.pl(d, j, :) = reshape(pl, 1, 1, []);
-        g.half_ratio(d, j) = kd3_halfway(pu, g.ucen);
-        g.half_u(d, j) = log(g.half_ratio(d, j));
+        g.half_u(d, j) = log(kd3_halfway(pu, g.ucen + g.c0)) - g.c0;
+        g.half_ratio(d, j) = exp(g.half_u(d, j));
         g.half_S(d, j) = kd3_halfway(pl, g.lcen);
         g.half_lnS(d, j) = log(g.half_S(d, j));
     end
@@ -13650,9 +13702,18 @@ for i = 1:2
 end
 K = kd3_ck(K, 'A10-loader', ['annealed seed 0: max |ln S difference| between the loaded tr.lnS and 20 cycles ' ...
            'simulated now with kd3_a10_tracers (single precision)'], 1e-4, Z.loader, [], 'le', src, Z.loader_why, '');
-K = kd3_ck(K, 'A10-classifier', ['made-up rays y = 0.15 N, y = ln S_drift(N), y = 0.1 sin N, margin 0.1, ' ...
-           'cycles 20-60: classes 3 (exponential), 2 (algebraic), 1 (bounded)'], [3 2 1], double(Z.cls(:).'), ...
-           [0 0 0], 'abs', src, '', '');
+K = kd3_ck(K, 'A10-classifier', sprintf(['made-up rays y = 0.15 N, y = ln S_drift(N), y = 0.1 sin N, cycles 20-60, ' ...
+           'p_max %g: classes 3 (exponential), 2 (free-flight-like), 1 (bounded)'], S3.A10_P_MAX), [3 2 1], ...
+           double(Z.cls(:).'), [0 0 0], 'abs', src, '', '');
+nt = '';
+if ~isequal(S3.A10_FIT, [20 60]) || S3.A10_P_FLAT ~= 0.3 || S3.A10_P_MAX ~= 2 || S3.A10_LAM_MIN ~= 0.02 || S3.A10_BOUNDED_S ~= 4
+    nt = 'the bounds 0.85 / 0.95 are for the default classifier (A10_FIT [20 60], P_FLAT 0.3, P_MAX 2, LAM_MIN 0.02, BOUNDED_S 4)';
+end
+K = kd3_ck(K, 'A10-classifier-noise', sprintf(['20,000 random walks (ln S_0 = 0, normal steps, mean 0.15, variance ' ...
+           '0.164) and 20,000 rays ln(N/4 + 1) + 0.15 sin(1.3 N + random phase), cycles %d-%d: share of the walks ' ...
+           'called exponential (>= 0.85) and of the second set called free-flight-like (>= 0.95); shares are <= 1, ' ...
+           'so this is |share - 1| <= 0.15 / 0.05'], S3.A10_FIT(1), S3.A10_FIT(2)), [1 1], Z.noise, [0.15 0.05], ...
+           'abs', src, '', nt);
 for mo = {'quenched', 'cosine'}
     if ~isfield(R.m, mo{1}) || ~isfield(R.m.(mo{1}), 'a10'), continue; end
     a = R.m.(mo{1}).a10;
@@ -13802,9 +13863,14 @@ C = kd3_palette();
 [a, why] = kd3_a10_get(R, mode);
 if ~isempty(why), T = kd3_missing(ax, ['A10b ' mode], why);  return; end
 N = a.N(2:end);  sd = kd3_a10_sdrift(N, S3.PHYS.Tau);  im = a.i_med;  w = a.fit_win;
-T = kd3_T(sprintf('%s on log-log axes: the %s S rises with slope %.2f over cycles %d-%d (free flight: slope 1)', ...
-          kd3_a10_mtext(mode), kd3_ternary(a.pct(im) == 50, 'median', sprintf('%g%%', a.pct(im))), a.med_p, w(1), w(2)), ...
-          kd3_a10_sub(a));
+mn = kd3_ternary(a.pct(im) == 50, 'median', sprintf('%g%%', a.pct(im)));
+ttl = sprintf('%s on log-log axes: the %s S rises with slope %.2f over cycles %d-%d (free flight: slope 1)', ...
+              kd3_a10_mtext(mode), mn, a.med_p, w(1), w(2));
+if isfield(a, 'med_ratio') && isfinite(a.med_ratio)       % second line; only when A10_CYCLES >= 60
+    ttl = sprintf(['%s\ngrowth ratio of the %s [ln S(60) - ln S(30)] / [ln S(30) - ln S(15)] = %.2f ' ...
+                   '(2 exponential, 1 algebraic)'], ttl, mn, a.med_ratio);
+end
+T = kd3_T(ttl, kd3_a10_sub(a));
 if isempty(ax), return; end
 set(ax, 'XScale', 'log', 'YScale', 'log');
 np = numel(a.pct);  col = kd3_steps(np);
@@ -13902,53 +13968,64 @@ T.rows = rows;
 end
 
 function T = kd3_a10_panel_e(ax, R, S3)
-% stacked class shares per mode at A10_MARGIN, error bars = sd over seeds
+% stacked class shares per mode for p_max = 1.5, 2, 3 (three bars per mode), error bars = sd over seeds
 C = kd3_palette();
 md = kd3_a10_modes(R);
 if isempty(md), T = kd3_missing(ax, 'A10e', 'no A10 results: run with S3.A10_ONLY = true');  return; end
-cn = {'bounded', 'algebraic', 'exponential', 'unclear'};
+cn = {'bounded', 'free-flight-like', 'exponential', 'unclear'};
 cc = [C.green; C.orange; C.blue; C.gray];
-a1 = R.m.(md{1}).a10;  w = a1.fit_win;  j = a1.margin_main;
+a1 = R.m.(md{1}).a10;  w = a1.fit_win;  j = a1.pmax_main;
 pe = cellfun(@(m) sprintf('%.0f%% (%s)', 100 * R.m.(m).a10.class_m(3, j), m), md, 'UniformOutput', false);
 pu = cellfun(@(m) sprintf('%.0f%%', 100 * R.m.(m).a10.class_m(4, j)), md, 'UniformOutput', false);
-T = kd3_T(sprintf('Growth law per ray, cycles %d-%d: exponential %s; unclear %s', w(1), w(2), strjoin(pe, ', '), ...
-          strjoin(pu, ', ')), sprintf(['margin %g; bounded: p < %g and S < %g throughout; exponential needs ' ...
-          '\\lambda > %g; error bars: sd over seeds; other margins in the CSV'], a1.margins(j), S3.A10_P_FLAT, ...
-          S3.A10_BOUNDED_S, S3.A10_LAM_MIN));
+T = kd3_T(sprintf('Growth law per ray, cycles %d-%d, p_{max} = %g: exponential %s\nunclear %s; bars: p_{max} = %s', ...
+          w(1), w(2), a1.pmax(j), strjoin(pe, ', '), strjoin(pu, ', '), strjoin(arrayfun(@(v) sprintf('%g', v), ...
+          a1.pmax, 'UniformOutput', false), ', ')), ...
+          sprintf(['p: slope of ln S against ln N; bounded: p < %g and S < %g throughout; free-flight-like: ' ...
+          '%g \\leq p \\leq p_{max}; exponential: p > p_{max} and \\lambda > %g; error bars: sd over seeds'], ...
+          S3.A10_P_FLAT, S3.A10_BOUNDED_S, S3.A10_P_FLAT, S3.A10_LAM_MIN));
 if isempty(ax), return; end
-nm = numel(md);
-Y = zeros(nm, 4);  E = NaN(nm, 4);
+nm = numel(md);  np = numel(a1.pmax);
+off = ((1:np) - (np + 1) / 2) * (0.8 / np);         % bar offsets within a mode's group (groups 1 apart)
+xp = zeros(nm * np, 1);  Y = zeros(nm * np, 4);  E = NaN(nm * np, 4);  lab = cell(1, nm * np);
 for i = 1:nm
     a = R.m.(md{i}).a10;
-    Y(i, :) = 100 * a.class_m(:, a.margin_main).';
-    E(i, :) = 100 * a.class_sd(:, a.margin_main).';
+    for jj = 1:np
+        r = (i - 1) * np + jj;
+        xp(r) = i + off(jj);
+        Y(r, :) = 100 * a.class_m(:, jj).';
+        E(r, :) = 100 * a.class_sd(:, jj).';
+        lab{r} = sprintf('%g', a.pmax(jj));
+    end
 end
-if nm == 1                                          % bar() reads one row as separate bars: pad a NaN row
-    b = bar(ax, [1 2], [Y; NaN(1, 4)], 'stacked', 'EdgeColor', 'none', 'BarWidth', 0.6);
-else
-    b = bar(ax, 1:nm, Y, 'stacked', 'EdgeColor', 'none', 'BarWidth', 0.6);
-end
+b = bar(ax, xp, Y, 'stacked', 'EdgeColor', 'none', 'BarWidth', 0.85);
 for k = 1:4, set(b(k), 'FaceColor', cc(k, :), 'DisplayName', cn{k}); end
 cy = cumsum(Y, 2);
 for k = 1:4
-    errorbar(ax, 1:nm, cy(:, k), E(:, k), 'LineStyle', 'none', 'Color', C.ink, 'LineWidth', 1, 'HandleVisibility', 'off');
+    errorbar(ax, xp, cy(:, k), E(:, k), 'LineStyle', 'none', 'Color', C.ink, 'LineWidth', 1, 'HandleVisibility', 'off');
 end
-set(ax, 'XTick', 1:nm, 'XTickLabel', md);
-xlim(ax, [0.4 nm + 0.6]);  ylim(ax, [0 105]);
-ylabel(ax, '% of rays');
+for i = 1:nm
+    text(ax, i, 104, md{i}, 'HorizontalAlignment', 'center', 'VerticalAlignment', 'bottom', 'Color', C.ink);
+end
+set(ax, 'XTick', xp, 'XTickLabel', lab);
+xlim(ax, [0.5 nm + 0.5]);  ylim(ax, [0 112]);
+xlabel(ax, 'p_{max}: fitted p above it is exponential');  ylabel(ax, '% of rays');
 kd3_legend(ax, 'eastoutside');
 rows = {};
 for i = 1:nm
     a = R.m.(md{i}).a10;
-    for jm = 1:numel(a.margins)
+    for jm = 1:np
+        main = jm == a.pmax_main;
         for k = 1:4
-            rows(end + 1, :) = {md{i}, a.margins(jm), cn{k}, 100 * a.class_m(k, jm), 100 * a.class_sd(k, jm), ...
-                                a.class_lam_med(k) * (jm == a.margin_main), a.class_p_med(k) * (jm == a.margin_main)}; %#ok<AGROW>
+            rows(end + 1, :) = {md{i}, a.pmax(jm), cn{k}, 100 * a.class_m(k, jm), 100 * a.class_sd(k, jm), ...
+                                kd3_ternary(main, a.class_lam_med(k), NaN), kd3_ternary(main, a.class_p_med(k), NaN), ...
+                                kd3_ternary(main, a.class_rssE_med(k), NaN), kd3_ternary(main, a.class_rssA_med(k), NaN), ...
+                                kd3_ternary(main, a.class_E_better(k), NaN)}; %#ok<AGROW>
         end
     end
 end
-T.head = {'mode', 'margin', 'class', 'share % (mean over seeds)', 'sd % over seeds', ...
-          'median fitted lambda (main margin only)', 'median fitted p (main margin only)'};
+T.head = {'mode', 'p_max', 'class', 'share % (mean over seeds)', 'sd % over seeds', ...
+          'median fitted lambda (A10_P_MAX only)', 'median fitted p (A10_P_MAX only)', ...
+          'median rssE (A10_P_MAX only)', 'median rssA (A10_P_MAX only)', 'share with rssE < rssA (A10_P_MAX only)'};
 T.rows = rows;
 end
 
@@ -13958,17 +14035,17 @@ C = kd3_palette();
 [a, why] = kd3_a10_get(R, mode);
 if isempty(why) && isempty(a.map), why = sprintf('no class map: the first seed of S3.A10_SEEDS was not run for %s', mode); end
 if ~isempty(why), T = kd3_missing(ax, ['A10f ' mode], why);  return; end
-cn = {'bounded', 'algebraic', 'exponential', 'unclear'};
+cn = {'bounded', 'free-flight-like', 'exponential', 'unclear'};
 cc = [C.green; C.orange; C.blue; C.gray];
 sh = accumarray(double(a.map), 1, [4 1]).' / numel(a.map);
 fp = [];
 i0 = find(a.seeds == a.map_seed, 1);
 if ~isempty(a.fp) && ~isempty(a.fp{i0}), fp = a.fp{i0}; end
-ttl = sprintf('%s, seed %d: exponential %.0f%%, algebraic %.0f%%, bounded %.0f%%, unclear %.0f%% of launch positions', ...
+ttl = sprintf('%s, seed %d: exponential %.0f%%, free-flight-like %.0f%%, bounded %.0f%%, unclear %.0f%% of launch positions', ...
               kd3_a10_mtext(mode), a.map_seed, 100 * sh(3), 100 * sh(2), 100 * sh(1), 100 * sh(4));
-if ~isempty(fp), ttl = sprintf('%s; %d elliptic, %d hyperbolic fixed points', ttl, fp.n_ell, fp.n_hyp); end
-T = kd3_T(ttl, sprintf('%s, seed %d, fit over cycles %d-%d, margin %g; %s rays every %d px; x down the page is y', ...
-          mode, a.map_seed, a.fit_win(1), a.fit_win(2), a.margins(a.margin_main), kd3_big(numel(a.map)), ...
+if ~isempty(fp), ttl = sprintf('%s\n%d elliptic, %d hyperbolic fixed points of the frozen kick', ttl, fp.n_ell, fp.n_hyp); end
+T = kd3_T(ttl, sprintf('%s, seed %d, fit over cycles %d-%d, p_{max} %g; %s rays every %d px; y grows down the page', ...
+          mode, a.map_seed, a.fit_win(1), a.fit_win(2), a.pmax(a.pmax_main), kd3_big(numel(a.map)), ...
           S3.TRACER_DX));
 if isempty(ax), return; end
 g0 = a.g0;  ng = numel(g0);
@@ -13991,12 +14068,15 @@ end
 xlabel(ax, 'launch x (px)');  ylabel(ax, 'launch y (px)');
 kd3_legend(ax, 'eastoutside');
 [Xg, Yg] = meshgrid(g0, g0);
-X = [reshape(Xg.', [], 1), reshape(Yg.', [], 1), double(a.map(:))];
+mf = NaN(numel(a.map), 4);
+if isfield(a, 'map_fit') && ~isempty(a.map_fit), mf = double(a.map_fit); end
+X = [reshape(Xg.', [], 1), reshape(Yg.', [], 1), double(a.map(:)), mf];
 if ~isempty(fp)
-    X = [X; fp.x(:), fp.row0 + 0 * fp.x(:), 5 + double(~fp.elliptic(:))];
+    X = [X; fp.x(:), fp.row0 + 0 * fp.x(:), 5 + double(~fp.elliptic(:)), NaN(numel(fp.x), 4)];
 end
 T.head = {'launch x (px)', 'launch y (px)', ...
-          'class: 1 bounded, 2 algebraic, 3 exponential, 4 unclear; rows with 5 / 6 are elliptic / hyperbolic fixed points'};
+          'class: 1 bounded, 2 free-flight-like, 3 exponential, 4 unclear; rows with 5 / 6 are elliptic / hyperbolic fixed points', ...
+          'fitted lambda', 'fitted p', 'rssE', 'rssA'};
 T.rows = X;
 end
 
@@ -14018,8 +14098,8 @@ pu = arrayfun(@(j) sprintf('%.2f (cycles %g-%g)', g.half_u(d1, j), g.W(j, 1), g.
 pl = arrayfun(@(j) sprintf('%.2f', g.half_lnS(d1, j)), 1:nW, 'UniformOutput', false);
 T = kd3_T(sprintf('Halfway u = %s against halfway ln S = %s (%s)', strjoin(pu, ', '), strjoin(pl, ', '), ...
           kd3_keytext(g.keys{d1})), sprintf(['annealed, %s, %s caustic records (t <= %g); u = ln S - ln S_{drift}(t); ' ...
-          'bins with fewer than %d caustics left out'], kd3_seeds_text(g.seeds), kd3_big(g.n_caustics), ...
-          g.Cf, S3.P7_MIN));
+          'halfway u from kd3\\_halfway on u + c_0, c_0 = mean ln S_{drift}(12..24) = %.2f; bins with < %d caustics ' ...
+          'left out'], kd3_seeds_text(g.seeds), kd3_big(g.n_caustics), g.Cf, g.c0, S3.P7_MIN));
 if isempty(ax), return; end
 col = kd3_steps(nW);
 rows = {};
@@ -14033,7 +14113,7 @@ for d = 1:nd
         for b = 1:numel(g.ucen)
             rows(end + 1, :) = {kd3_keytext(g.keys{d}), g.W(j, 1), g.W(j, 2), g.uedges(b), g.uedges(b + 1), ...
                                 g.nu(j, b), g.hu(d, j, b), p(b), g.half_u(d, j), g.half_ratio(d, j), ...
-                                g.half_lnS(d, j), g.half_S(d, j)}; %#ok<AGROW>
+                                g.half_lnS(d, j), g.half_S(d, j), g.c0}; %#ok<AGROW>
         end
     end
 end
@@ -14043,7 +14123,8 @@ ylim(ax, yl);  xlim(ax, g.uedges([1 end]));
 xlabel(ax, 'u = ln(S / S_{drift}(t)) at the caustic');  ylabel(ax, 'chance the caustic is inside a branch');
 kd3_legend(ax, 'northeast');
 T.head = {'definition', 'window from', 'window to', 'u from', 'u to', 'caustics', 'inside a branch', 'chance', ...
-          'halfway u (window)', 'halfway S / S_drift (window)', 'halfway ln S (window)', 'halfway S (window)'};
+          'halfway u (window)', 'halfway S / S_drift (window)', 'halfway ln S (window)', 'halfway S (window)', ...
+          'c0 = mean ln S_drift(12..24) (u shift for kd3_halfway)'};
 T.rows = rows;
 end
 

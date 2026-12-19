@@ -13,10 +13,12 @@ a chaotic ray grows like e^(lambda N). Per medium (annealed, quenched, cosine) a
   (b) shares with S_N <= m * S_drift(N) (m in --drift-mult) and with S_N <= 2, and their
       decay rates (slope of ln share over --rate-win, zeros skipped)
   (c) finite-time exponents ln S_N / N at --hist-n on edges -0.05:0.005:0.40
-  (d) per-ray least-squares fits over --fit: ln S = c1 + lambda N and ln S = c2 + p ln N;
-      classes bounded / algebraic / exponential / unclear (rule in classify_rule)
+  (d) per-ray least-squares fits over --fit: ln S = c1 + lambda N (rssE) and ln S = c2 + p ln N
+      (rssA); classes bounded / free-flight-like / exponential / unclear from p and lambda
+      (classify_rule; rssE, rssA kept, not used); shares for p_max = 1.5, 2, 3 and --p-max
   (e) quenched and cosine: fixed points of the frozen kick at y = row0
-  (f) annealed: P7's branch chance against u = ln S - ln S_drift(t), from the MATLAB run files
+  (f) annealed: P7's branch chance against u = ln S - ln S_drift(t), from the MATLAB run files;
+      halfway u from halfway() on u + c0, c0 = mean ln S_drift(12..24)
 
 ln S of every ray comes from <runs>/<mode>_seed<k>.mat (tr.lnS, MATLAB -v7.3 = HDF5, read with
 h5py) when that file holds at least --cycles + 1 columns and the rays of --tracer-dx; otherwise
@@ -36,6 +38,7 @@ annealed kicks differ from MATLAB's.
 import argparse
 import csv
 import os
+import textwrap
 import time
 import warnings
 
@@ -44,7 +47,7 @@ import numpy as np
 from . import engine as E
 
 MODES_ALL = ('annealed', 'quenched', 'cosine')
-CLASS_NAMES = ['bounded', 'algebraic', 'exponential', 'unclear']   # codes 1..4
+CLASS_NAMES = ['bounded', 'free-flight-like', 'exponential', 'unclear']   # codes 1..4
 
 # MATLAB kd3_palette (not kdpy.plots: its green differs)
 BLUE, ORANGE, GREEN = '#257de0', '#f47230', '#1b9e77'
@@ -98,7 +101,7 @@ def parse_args(argv=None):
     p.add_argument('--hist-n', default='5,10,20,40,60', help='S3.A10_HIST_N')
     p.add_argument('--fit', default='20,60', help='S3.A10_FIT')
     p.add_argument('--rate-win', default='20,60', help='S3.A10_RATE_WIN')
-    p.add_argument('--margin', type=float, default=0.1, help='S3.A10_MARGIN')
+    p.add_argument('--p-max', type=float, default=2.0, help='S3.A10_P_MAX: fitted p above it = exponential')
     p.add_argument('--p-flat', type=float, default=0.3, help='S3.A10_P_FLAT')
     p.add_argument('--bounded-s', type=float, default=4.0, help='S3.A10_BOUNDED_S')
     p.add_argument('--lam-min', type=float, default=0.02, help='S3.A10_LAM_MIN')
@@ -112,7 +115,7 @@ def parse_args(argv=None):
         kappa_kicks=a.kappa_kicks, p8_cycle=a.p8_cycle, thresholds=_floats(a.thresholds),
         widths=[int(v) for v in _floats(a.widths)], band_rows=_ints(a.band_rows), nsub=a.nsub,
         p7_min=a.p7_min, pct=_floats(a.pct), drift_mult=_floats(a.drift_mult),
-        hist_n=_ints(a.hist_n), fit=_ints(a.fit), rate_win=_ints(a.rate_win), margin=a.margin,
+        hist_n=_ints(a.hist_n), fit=_ints(a.fit), rate_win=_ints(a.rate_win), p_max=a.p_max,
         p_flat=a.p_flat, bounded_s=a.bounded_s, lam_min=a.lam_min, dpi=a.dpi,
         figs=[f.strip() for f in a.figs.split(',') if f.strip()], no_figures=a.no_figures)
     validate(cfg)
@@ -140,6 +143,8 @@ def validate(cfg):
         raise SystemExit('A10: --drift-mult must be positive')
     if any(q <= 0 or q >= 100 for q in cfg.pct):
         raise SystemExit('A10: --pct must lie between 0 and 100')
+    if not cfg.p_max > cfg.p_flat:
+        raise SystemExit('A10: --p-max must be larger than --p-flat')
 
 
 def params(cfg, mode='annealed', seed=0):
@@ -388,20 +393,41 @@ def fits(Y, Ns):
     return lam, p, rssE, rssA, Y.max(axis=1)
 
 
-def classify_rule(lam, p, rssE, rssA, ymax, cfg, margin):
-    """the first rule that holds: 1 bounded (p < p_flat and max ln S < ln bounded_s), 2 algebraic
-    (rssA < (1 - margin) rssE and p >= p_flat), 3 exponential (rssE < (1 - margin) rssA and
-    lam > lam_min), 4 unclear"""
-    c = np.full(lam.size, 4, np.int8)
-    ex = (rssE < (1 - margin) * rssA) & (lam > cfg.lam_min)
-    al = (rssA < (1 - margin) * rssE) & (p >= cfg.p_flat)
-    bo = (p < cfg.p_flat) & (ymax < np.log(cfg.bounded_s))
-    c[ex] = 3; c[al] = 2; c[bo] = 1
+def classify_rule(lam, p, ymax, cfg, pmax=None):
+    """kd3_a10_rule: class from p (fitted slope of ln S against ln N; free flight p ~ 1, exponential
+    growth lambda N has p ~ lambda N) and lambda; residuals are not used. Disjoint sets:
+    1 bounded (p < p_flat and max ln S < ln bounded_s), 2 free-flight-like (p_flat <= p <= pmax),
+    3 exponential (p > pmax and lam > lam_min), 4 unclear (the rest, NaN included).
+    pmax: --p-max by default."""
+    pmax = cfg.p_max if pmax is None else pmax
+    c = np.full(np.size(lam), 4, np.int8)
+    with np.errstate(invalid='ignore'):
+        ex = (p > pmax) & (lam > cfg.lam_min)
+        ff = (p >= cfg.p_flat) & (p <= pmax)
+        bo = (p < cfg.p_flat) & (ymax < np.log(cfg.bounded_s))
+    c[ex] = 3; c[ff] = 2; c[bo] = 1
     return c
 
 
-def classify(Y, Ns, cfg, margin):
-    return classify_rule(*fits(Y, Ns), cfg, margin)
+def classify(Y, Ns, cfg, pmax=None):
+    lam, p, _, _, ymax = fits(Y, Ns)
+    return classify_rule(lam, p, ymax, cfg, pmax)
+
+
+def noise_check(cfg):
+    """kd3_a10_noise_check: the classifier on 20,000 random walks (ln S_0 = 0, normal steps, mean 0.15,
+    variance 0.164) -> share called exponential, and on 20,000 rays ln(N/4 + 1) + 0.15 sin(1.3 N + phase),
+    phase uniform in [0, 2 pi) -> share called free-flight-like. Own generator (numpy default_rng(10)):
+    the draws differ from MATLAB's, so the shares differ slightly."""
+    rg = np.random.default_rng(10)
+    nr, Nmax = 20000, cfg.fit[1]
+    Nf = np.arange(cfg.fit[0], cfg.fit[1] + 1); N = np.arange(Nmax + 1)
+    Y = np.hstack([np.zeros((nr, 1)), np.cumsum(0.15 + np.sqrt(0.164) * rg.standard_normal((nr, Nmax)), axis=1)])
+    e = float(np.mean(classify(Y[:, Nf], Nf, cfg) == 3))
+    ph = 2 * np.pi * rg.random((nr, 1))
+    Y = np.log(N / 4 + 1)[None, :] + 0.15 * np.sin(1.3 * N[None, :] + ph)
+    f = float(np.mean(classify(Y[:, Nf], Nf, cfg) == 2))
+    return [e, f]
 
 
 def fixed_points(dp, prm):
@@ -452,21 +478,29 @@ def seed_a10(lnS, mode, seed, cfg, prm):
     # (d)
     Nf = np.arange(cfg.fit[0], cfg.fit[1] + 1)
     P['fit_win'] = np.asarray(cfg.fit)
-    mg = np.unique(np.r_[0.05, 0.1, 0.2, cfg.margin])
-    P['margins'] = mg
-    jm = int(np.flatnonzero(np.abs(mg - cfg.margin) < 1e-12)[0])
-    P['margin_main'] = jm
+    pm = np.unique(np.r_[1.5, 2.0, 3.0, cfg.p_max])
+    P['pmax'] = pm
+    jm = int(np.flatnonzero(np.abs(pm - cfg.p_max) < 1e-12)[0])
+    P['pmax_main'] = jm
     lam, pp, rE, rA, ym = fits(lnS[:, Nf], Nf)
-    P['class_n'] = np.zeros((4, mg.size))
-    for j, m in enumerate(mg):
-        c = classify_rule(lam, pp, rE, rA, ym, cfg, m)
+    P['class_n'] = np.zeros((4, pm.size))
+    for j, m in enumerate(pm):
+        c = classify_rule(lam, pp, ym, cfg, m)
         P['class_n'][:, j] = np.bincount(c - 1, minlength=4)
         if j == jm:
             cm = c
     P['class_share'] = P['class_n'] / n
-    P['class_lam_med'] = np.array([np.median(lam[cm == k]) if np.any(cm == k) else np.nan for k in range(1, 5)])
-    P['class_p_med'] = np.array([np.median(pp[cm == k]) if np.any(cm == k) else np.nan for k in range(1, 5)])
-    P['map'] = cm if seed == cfg.seeds[0] else None
+    med = lambda v, k: float(np.median(v[cm == k])) if np.any(cm == k) else np.nan
+    P['class_lam_med'] = np.array([med(lam, k) for k in range(1, 5)])
+    P['class_p_med'] = np.array([med(pp, k) for k in range(1, 5)])
+    P['class_rssE_med'] = np.array([med(rE, k) for k in range(1, 5)])
+    P['class_rssA_med'] = np.array([med(rA, k) for k in range(1, 5)])
+    P['class_E_better'] = np.array([float(np.mean(rE[cm == k] < rA[cm == k])) if np.any(cm == k) else np.nan
+                                    for k in range(1, 5)])
+    P['E_better'] = float(np.mean(rE < rA))     # all rays: the exponential fit has the smaller residual
+    first = seed == cfg.seeds[0]
+    P['map'] = cm if first else None
+    P['map_fit'] = np.column_stack([lam, pp, rE, rA]).astype(np.float32) if first else None
     # (e)
     P['fp'] = fixed_points(frozen_kick(mode, seed, cfg, prm), prm) if mode in ('quenched', 'cosine') else None
     return P
@@ -555,7 +589,7 @@ def branch_seed(fn, cfg, prm):
 
 
 # ------------------------------------------------------------------------- A10 per mode
-def summarize(Ps, cfg):
+def summarize(Ps, cfg, Tau):
     """kd3_sum_a10: spread always over seeds (min-max for curves, sd for rates and shares)"""
     ns = len(Ps); p1 = Ps[0]
     o = dict(mode=p1['mode'], seeds=np.array([p['seed'] for p in Ps]), C=p1['C'], n=p1['n'], N=p1['N'],
@@ -573,6 +607,10 @@ def summarize(Ps, cfg):
     y = o['pct_mean'][im, Nf]
     o['med_lam'] = slope(Nf, y); o['med_lam_c'] = y.mean() - o['med_lam'] * Nf.mean()
     o['med_p'] = slope(np.log(Nf), y); o['med_p_c'] = y.mean() - o['med_p'] * np.log(Nf).mean()
+    # growth ratio of the median [ln S(60) - ln S(30)] / [ln S(30) - ln S(15)]: 2 exponential, 1 algebraic
+    gr = lambda v: (v[60] - v[30]) / (v[30] - v[15])
+    o['med_ratio'] = gr(o['pct_mean'][im]) if o['C'] >= 60 else np.nan
+    o['med_ratio_seed'] = np.array([gr(p['pct'][im]) if o['C'] >= 60 else np.nan for p in Ps])
     o['mult'] = p1['mult']
     SD = np.stack([p['share_drift'] for p in Ps], 2)
     o['share_drift_mean'] = SD.mean(2); o['share_drift_lo'] = SD.min(2); o['share_drift_hi'] = SD.max(2)
@@ -591,29 +629,31 @@ def summarize(Ps, cfg):
     o['out_share'] = HO / (ns * o['n'])
     MF = np.stack([p['med_ftle'] for p in Ps])
     o['med_ftle'] = MF; o['med_ftle_m'] = MF.mean(0); o['med_ftle_lo'] = MF.min(0); o['med_ftle_hi'] = MF.max(0)
-    o['margins'] = p1['margins']; o['margin_main'] = p1['margin_main']
+    o['pmax'] = p1['pmax']; o['pmax_main'] = p1['pmax_main']
     CS = np.stack([p['class_share'] for p in Ps], 2)
     o['class_seed'] = CS; o['class_m'] = CS.mean(2)
     o['class_sd'] = CS.std(2, ddof=1) if ns > 1 else np.full(o['class_m'].shape, np.nan)
     with warnings.catch_warnings():
         warnings.simplefilter('ignore', RuntimeWarning)
-        o['class_lam_med'] = np.nanmean(np.stack([p['class_lam_med'] for p in Ps]), 0)
-        o['class_p_med'] = np.nanmean(np.stack([p['class_p_med'] for p in Ps]), 0)
-    o['map'] = None; o['map_seed'] = np.nan
+        for k in ('class_lam_med', 'class_p_med', 'class_rssE_med', 'class_rssA_med', 'class_E_better'):
+            o[k] = np.nanmean(np.stack([p[k] for p in Ps]), 0)
+    o['E_better'] = np.array([p['E_better'] for p in Ps])
+    o['map'] = None; o['map_fit'] = None; o['map_seed'] = np.nan
     for p in Ps:
         if p['map'] is not None:
-            o['map'] = p['map']; o['map_seed'] = p['seed']; break
+            o['map'] = p['map']; o['map_fit'] = p['map_fit']; o['map_seed'] = p['seed']; break
     o['fp'] = [p['fp'] for p in Ps]
     o['n_ell'] = np.array([p['fp']['n_ell'] if p['fp'] else np.nan for p in Ps], float)
     o['n_hyp'] = np.array([p['fp']['n_hyp'] if p['fp'] else np.nan for p in Ps], float)
     o['n_total'] = np.array([p['fp']['n_total'] if p['fp'] else np.nan for p in Ps], float)
-    o['f'] = pool_f(Ps, cfg) if o['mode'] == 'annealed' else None
+    o['f'] = pool_f(Ps, cfg, Tau) if o['mode'] == 'annealed' else None
     return o
 
 
-def pool_f(Ps, cfg):
+def pool_f(Ps, cfg, Tau):
     """kd3_a10_pool_f: counts and hits pooled over seeds; chance where the pooled count reaches
-    P7_MIN; halfway u = ln(halfway(p_u)), halfway ln S = ln(halfway(p_lnS)) per window"""
+    P7_MIN; per window halfway ln S = ln(halfway(p_lnS)) and halfway u = ln(halfway(p_u, ucen + c0)) - c0
+    with c0 = mean ln S_drift(t), t = 12..24 (halfway's start and floor levels are for ln S)"""
     ok = [('f' in p) and p['f']['why'] == '' for p in Ps]
     whys = sorted(set(p['f']['why'] for p, k in zip(Ps, ok) if not k))
     g = dict(why='', seeds=[p['seed'] for p, k in zip(Ps, ok) if k],
@@ -629,6 +669,7 @@ def pool_f(Ps, cfg):
              ledges=f1['ledges'])
     g['ucen'] = 0.5 * (g['uedges'][:-1] + g['uedges'][1:])
     g['lcen'] = 0.5 * (g['ledges'][:-1] + g['ledges'][1:])
+    g['c0'] = float(np.mean(np.log(sdrift(np.arange(12, 25), Tau))))
     g['nu'] = sum(fi['nu'] for fi in F); g['nl'] = sum(fi['nl'] for fi in F)
     g['hu'] = sum(fi['hu'] for fi in F); g['hl'] = sum(fi['hl'] for fi in F)
     g['n_caustics'] = sum(fi['n_caustics'] for fi in F)
@@ -641,7 +682,8 @@ def pool_f(Ps, cfg):
             pu = g['hu'][d, j] / np.maximum(g['nu'][j], 1); pu[g['nu'][j] < cfg.p7_min] = np.nan
             pl = g['hl'][d, j] / np.maximum(g['nl'][j], 1); pl[g['nl'][j] < cfg.p7_min] = np.nan
             g['pu'][d, j] = pu; g['pl'][d, j] = pl
-            g['half_ratio'][d, j] = halfway(pu, g['ucen']); g['half_u'][d, j] = np.log(g['half_ratio'][d, j])
+            g['half_u'][d, j] = np.log(halfway(pu, g['ucen'] + g['c0'])) - g['c0']
+            g['half_ratio'][d, j] = np.exp(g['half_u'][d, j])
             g['half_S'][d, j] = halfway(pl, g['lcen']); g['half_lnS'][d, j] = np.log(g['half_S'][d, j])
     return g
 
@@ -684,8 +726,16 @@ def checks(A, cfg, Z, prm):
            % (Z['share_how'], c, c), v, Z['share'][i], 1e-5, 'abs', need)
     ck(K, 'A10-loader', 'annealed seed 0: max |ln S difference| between the loaded tr.lnS and 20 cycles simulated '
        'now (single precision)', 1e-4, Z['loader'], None, 'le', Z['loader_why'])
-    ck(K, 'A10-classifier', 'made-up rays y = 0.15 N, y = ln S_drift(N), y = 0.1 sin N, margin 0.1, cycles 20-60: '
-       'classes 3 (exponential), 2 (algebraic), 1 (bounded)', [3, 2, 1], Z['cls'], [0, 0, 0], 'abs')
+    ck(K, 'A10-classifier', 'made-up rays y = 0.15 N, y = ln S_drift(N), y = 0.1 sin N, cycles 20-60, p_max %g: '
+       'classes 3 (exponential), 2 (free-flight-like), 1 (bounded)' % cfg.p_max, [3, 2, 1], Z['cls'], [0, 0, 0], 'abs')
+    default = (list(cfg.fit) == [20, 60] and cfg.p_flat == 0.3 and cfg.p_max == 2 and cfg.lam_min == 0.02
+               and cfg.bounded_s == 4)
+    ck(K, 'A10-classifier-noise', '20,000 random walks (ln S_0 = 0, normal steps, mean 0.15, variance 0.164) and '
+       '20,000 rays ln(N/4 + 1) + 0.15 sin(1.3 N + random phase), cycles %d-%d: share of the walks called exponential '
+       '(>= 0.85) and of the second set called free-flight-like (>= 0.95); shares are <= 1, so this is '
+       '|share - 1| <= 0.15 / 0.05' % (cfg.fit[0], cfg.fit[1]), [1, 1], Z['noise'], [0.15, 0.05], 'abs', '',
+       '' if default else 'the bounds 0.85 / 0.95 are for the default classifier (fit 20-60, p_flat 0.3, p_max 2, '
+       'lam_min 0.02, bounded_s 4)')
     for mo in ('quenched', 'cosine'):
         if mo not in A:
             continue
@@ -759,11 +809,31 @@ def pos(y):
     return y
 
 
-def _fig(plt, ttl, sub):
-    f, ax = plt.subplots(figsize=(7.6, 5.2))
-    f.subplots_adjust(left=0.11, right=0.97, bottom=0.11, top=0.84)
-    f.text(0.02, 0.965, ttl, fontsize=11, fontweight='bold', color=INK, va='top', wrap=True)
-    f.text(0.02, 0.905, sub, fontsize=8.5, color=INK2, va='top', wrap=True)
+FIG_W, FIG_H = 7.6, 5.2                 # inches (MATLAB: 760 x 520 px at 100 dpi)
+TITLE_CHARS, SUB_CHARS = 80, 110         # characters per line that fit FIG_W at 11 pt bold / 8.5 pt
+
+
+def _wrap(text, width):
+    """wrap to width characters; an explicit newline in text starts a new line"""
+    out = []
+    for part in str(text).split('\n'):
+        out += textwrap.wrap(part, width) or ['']
+    return out
+
+
+def _fig(plt, ttl, sub, right=0.97):
+    """one panel: the bold title (the finding) and the grey subtitle, each wrapped to the figure
+    width, stacked from the top; the axes start below the last subtitle line, so a long title never
+    runs into the subtitle"""
+    f, ax = plt.subplots(figsize=(FIG_W, FIG_H))
+    tl = _wrap(ttl, TITLE_CHARS); sl = _wrap(sub, SUB_CHARS)
+    hpt = FIG_H * 72.0                                   # figure height in points
+    y = 1 - 8 / hpt
+    f.text(0.015, y, '\n'.join(tl), fontsize=11, fontweight='bold', color=INK, va='top', linespacing=1.25)
+    y -= (len(tl) * 11 * 1.25 + 5) / hpt
+    f.text(0.015, y, '\n'.join(sl), fontsize=8.5, color=INK2, va='top', linespacing=1.25)
+    y -= (len(sl) * 8.5 * 1.25 + 16) / hpt
+    f.subplots_adjust(left=0.11, right=right, bottom=0.11, top=y)
     ax.grid(True, color=GRID, lw=0.8); ax.set_axisbelow(True)
     return f, ax
 
@@ -815,6 +885,9 @@ def fig_b(plt, A, cfg, prm, mode):
     a = A[mode]; N = a['N'][1:]; sd = sdrift(N, prm.Tau); im = a['i_med']; w = a['fit_win']
     ttl = ('%s on log-log axes: the %s S rises with slope %.2f over cycles %d-%d (free flight: slope 1)'
            % (mode.capitalize(), _medname(a), a['med_p'], w[0], w[1]))
+    if np.isfinite(a.get('med_ratio', np.nan)):            # only when --cycles >= 60
+        ttl += ('\ngrowth ratio of the %s [ln S(60) - ln S(30)] / [ln S(30) - ln S(15)] = %.2f (2 exponential, 1 algebraic)'
+                % (_medname(a), a['med_ratio']))
     f, ax = _fig(plt, ttl, _sub(a)); ax.set_xscale('log'); ax.set_yscale('log')
     cols = steps(a['pct'].size)
     if not a['one_run']:
@@ -885,37 +958,49 @@ def fig_d(plt, A, cfg, prm, mode):
 
 
 def fig_e(plt, A, cfg, prm):
-    md = [m for m in MODES_ALL if m in A]; a1 = A[md[0]]; w = a1['fit_win']; j = a1['margin_main']
-    ttl = ('Growth law per ray, cycles %d-%d: exponential %s; unclear %s'
-           % (w[0], w[1], ', '.join('%.0f%% (%s)' % (100 * A[m]['class_m'][2, j], m) for m in md),
-              ', '.join('%.0f%%' % (100 * A[m]['class_m'][3, j]) for m in md)))
-    sub = ('margin %g; bounded: p < %g and S < %g throughout; exponential needs lambda > %g; error bars: sd over seeds; '
-           'other margins in the CSV' % (a1['margins'][j], cfg.p_flat, cfg.bounded_s, cfg.lam_min))
-    f, ax = _fig(plt, ttl, sub)
-    nm = len(md); xs = np.arange(1, nm + 1)
-    Y = np.array([100 * A[m]['class_m'][:, A[m]['margin_main']] for m in md])
-    Er = np.array([100 * A[m]['class_sd'][:, A[m]['margin_main']] for m in md])
-    bottom = np.zeros(nm)
+    """stacked class shares per mode for p_max = 1.5, 2, 3 (three bars per mode); error bars: sd over seeds"""
+    md = [m for m in MODES_ALL if m in A]; a1 = A[md[0]]; w = a1['fit_win']; j = a1['pmax_main']; pmv = a1['pmax']
+    ttl = ('Growth law per ray, cycles %d-%d, p_max = %g: exponential %s\nunclear %s; bars: p_max = %s'
+           % (w[0], w[1], pmv[j], ', '.join('%.0f%% (%s)' % (100 * A[m]['class_m'][2, j], m) for m in md),
+              ', '.join('%.0f%%' % (100 * A[m]['class_m'][3, j]) for m in md), ', '.join('%g' % v for v in pmv)))
+    sub = ('p: slope of ln S against ln N; bounded: p < %g and S < %g throughout; free-flight-like: %g <= p <= p_max; '
+           'exponential: p > p_max and lambda > %g; error bars: sd over seeds'
+           % (cfg.p_flat, cfg.bounded_s, cfg.p_flat, cfg.lam_min))
+    f, ax = _fig(plt, ttl, sub, right=0.78)
+    nm, npm = len(md), pmv.size
+    off = (np.arange(npm) - (npm - 1) / 2) * (0.8 / npm); bw = 0.85 * 0.8 / npm
+    xs, Y, Er, lab = [], [], [], []
+    for i, mo in enumerate(md):
+        a = A[mo]
+        for jj in range(npm):
+            xs.append(i + 1 + off[jj]); Y.append(100 * a['class_m'][:, jj]); Er.append(100 * a['class_sd'][:, jj])
+            lab.append('%g' % a['pmax'][jj])
+    xs = np.array(xs); Y = np.array(Y); Er = np.array(Er)
+    bottom = np.zeros(xs.size)
     for k in range(4):
-        ax.bar(xs, Y[:, k], 0.6, bottom=bottom, color=CLASS_COL[k], label=CLASS_NAMES[k], lw=0)
+        ax.bar(xs, Y[:, k], bw, bottom=bottom, color=CLASS_COL[k], label=CLASS_NAMES[k], lw=0)
         top = bottom + Y[:, k]
         ok = np.isfinite(Er[:, k])
         if ok.any():
-            ax.errorbar(xs[ok], top[ok], yerr=Er[ok, k], fmt='none', ecolor=INK, elinewidth=1, capsize=3)
+            ax.errorbar(xs[ok], top[ok], yerr=Er[ok, k], fmt='none', ecolor=INK, elinewidth=1, capsize=2)
         bottom = top
-    ax.set_xticks(xs); ax.set_xticklabels(md); ax.set_xlim(0.4, nm + 0.6); ax.set_ylim(0, 105)
-    ax.set_ylabel('% of rays'); ax.legend(loc='center left', bbox_to_anchor=(1.0, 0.5))
-    f.subplots_adjust(right=0.80)
+    for i, mo in enumerate(md):
+        ax.text(i + 1, 104, mo, ha='center', va='bottom', color=INK)
+    ax.set_xticks(xs); ax.set_xticklabels(lab); ax.set_xlim(0.5, nm + 0.5); ax.set_ylim(0, 112)
+    ax.set_xlabel('p_max: fitted p above it is exponential'); ax.set_ylabel('% of rays')
+    ax.legend(loc='center left', bbox_to_anchor=(1.0, 0.5))
     rows = []
     for mo in md:
         a = A[mo]
-        for jm, m in enumerate(a['margins']):
+        for jm, m in enumerate(a['pmax']):
+            main = jm == a['pmax_main']
             for k in range(4):
-                main = jm == a['margin_main']
-                rows.append([mo, m, CLASS_NAMES[k], 100 * a['class_m'][k, jm], 100 * a['class_sd'][k, jm],
-                             a['class_lam_med'][k] if main else None, a['class_p_med'][k] if main else None])
-    head = ['mode', 'margin', 'class', 'share % (mean over seeds)', 'sd % over seeds',
-            'median fitted lambda (main margin only)', 'median fitted p (main margin only)']
+                rows.append([mo, m, CLASS_NAMES[k], 100 * a['class_m'][k, jm], 100 * a['class_sd'][k, jm]] +
+                            [a[c][k] if main else None for c in ('class_lam_med', 'class_p_med', 'class_rssE_med',
+                                                                  'class_rssA_med', 'class_E_better')])
+    head = ['mode', 'p_max', 'class', 'share % (mean over seeds)', 'sd % over seeds',
+            'median fitted lambda (--p-max only)', 'median fitted p (--p-max only)', 'median rssE (--p-max only)',
+            'median rssA (--p-max only)', 'share with rssE < rssA (--p-max only)']
     return f, head, rows
 
 
@@ -928,12 +1013,12 @@ def fig_f(plt, A, cfg, prm, mode):
     sh = np.bincount(a['map'] - 1, minlength=4) / a['map'].size
     i0 = [i for i, s in enumerate(a['seeds']) if s == a['map_seed']][0]
     fp = a['fp'][i0] if a['fp'] else None
-    ttl = ('%s, seed %d: exponential %.0f%%, algebraic %.0f%%, bounded %.0f%%, unclear %.0f%% of launch positions'
+    ttl = ('%s, seed %d: exponential %.0f%%, free-flight-like %.0f%%, bounded %.0f%%, unclear %.0f%% of launch positions'
            % (mode.capitalize(), a['map_seed'], 100 * sh[2], 100 * sh[1], 100 * sh[0], 100 * sh[3]))
     if fp:
-        ttl += '; %d elliptic, %d hyperbolic fixed points' % (fp['n_ell'], fp['n_hyp'])
-    sub = ('%s, seed %d, fit over cycles %d-%d, margin %g; %s rays every %d px'
-           % (mode, a['map_seed'], a['fit_win'][0], a['fit_win'][1], a['margins'][a['margin_main']], big(a['map'].size),
+        ttl += '\n%d elliptic, %d hyperbolic fixed points of the frozen kick' % (fp['n_ell'], fp['n_hyp'])
+    sub = ('%s, seed %d, fit over cycles %d-%d, p_max %g; %s rays every %d px; y grows down the page'
+           % (mode, a['map_seed'], a['fit_win'][0], a['fit_win'][1], a['pmax'][a['pmax_main']], big(a['map'].size),
               cfg.tracer_dx))
     f, ax = _fig(plt, ttl, sub); ax.grid(False)
     g0 = a['g0']; ng = g0.size; hdx = cfg.tracer_dx / 2
@@ -950,11 +1035,15 @@ def fig_f(plt, A, cfg, prm, mode):
     ax.set_xlabel('launch x (px)'); ax.set_ylabel('launch y (px)')
     ax.legend(handles=hs, loc='center left', bbox_to_anchor=(1.0, 0.5)); f.subplots_adjust(right=0.74)
     xs, ys = np.meshgrid(g0, g0)
-    X = np.column_stack([xs.ravel(), ys.ravel(), a['map'].astype(float)])
+    mf = (a['map_fit'].astype(float) if a.get('map_fit') is not None else np.full((a['map'].size, 4), np.nan))
+    X = np.column_stack([xs.ravel(), ys.ravel(), a['map'].astype(float), mf])
     if fp:
-        X = np.vstack([X, np.column_stack([fp['x'], np.full(fp['x'].size, fp['row0']), 5 + (~fp['elliptic']).astype(float)])])
+        nf = fp['x'].size
+        X = np.vstack([X, np.column_stack([fp['x'], np.full(nf, fp['row0']), 5 + (~fp['elliptic']).astype(float),
+                                           np.full((nf, 4), np.nan)])])
     head = ['launch x (px)', 'launch y (px)',
-            'class: 1 bounded, 2 algebraic, 3 exponential, 4 unclear; rows with 5 / 6 are elliptic / hyperbolic fixed points']
+            'class: 1 bounded, 2 free-flight-like, 3 exponential, 4 unclear; rows with 5 / 6 are elliptic / hyperbolic '
+            'fixed points', 'fitted lambda', 'fitted p', 'rssE', 'rssA']
     return f, head, X
 
 
@@ -968,8 +1057,9 @@ def fig_g(plt, A, cfg, prm):
     pu = ', '.join('%.2f (cycles %g-%g)' % (g['half_u'][d1, j], g['W'][j, 0], g['W'][j, 1]) for j in range(nW))
     pl = ', '.join('%.2f' % g['half_lnS'][d1, j] for j in range(nW))
     ttl = 'Halfway u = %s against halfway ln S = %s (%s)' % (pu, pl, g['keys'][d1])
-    sub = ('annealed, %s, %s caustic records (t <= %g); u = ln S - ln S_drift(t); bins with fewer than %d caustics left out'
-           % (seeds_text(g['seeds']), big(g['n_caustics']), g['Cf'], cfg.p7_min))
+    sub = ('annealed, %s, %s caustic records (t <= %g); u = ln S - ln S_drift(t); halfway u from halfway() on u + c0, '
+           'c0 = mean ln S_drift(12..24) = %.2f; bins with < %d caustics left out'
+           % (seeds_text(g['seeds']), big(g['n_caustics']), g['Cf'], g['c0'], cfg.p7_min))
     f, ax = _fig(plt, ttl, sub)
     cols = steps(nW); rows = []
     for d, key in enumerate(g['keys']):
@@ -982,14 +1072,15 @@ def fig_g(plt, A, cfg, prm):
             for b in range(g['ucen'].size):
                 rows.append([key, g['W'][j, 0], g['W'][j, 1], g['uedges'][b], g['uedges'][b + 1], g['nu'][j, b],
                              g['hu'][d, j, b], p[b], g['half_u'][d, j], g['half_ratio'][d, j], g['half_lnS'][d, j],
-                             g['half_S'][d, j]])
+                             g['half_S'][d, j], g['c0']])
     yl = ax.get_ylim()
     ax.plot([0, 0], yl, ':', color=GRAY, lw=1.2, label='S = S_drift(t)'); ax.set_ylim(yl)
     ax.set_xlim(g['uedges'][0], g['uedges'][-1])
     ax.set_xlabel('u = ln(S / S_drift(t)) at the caustic'); ax.set_ylabel('chance the caustic is inside a branch')
     ax.legend(loc='upper right')
     head = ['definition', 'window from', 'window to', 'u from', 'u to', 'caustics', 'inside a branch', 'chance',
-            'halfway u (window)', 'halfway S / S_drift (window)', 'halfway ln S (window)', 'halfway S (window)']
+            'halfway u (window)', 'halfway S / S_drift (window)', 'halfway ln S (window)', 'halfway S (window)',
+            'c0 = mean ln S_drift(12..24) (u shift for halfway)']
     return f, head, rows
 
 
@@ -1059,7 +1150,8 @@ def main(argv=None):
     Z['zero'], Z['zero_n'] = zero_kick(cfg, prm0)
     Z['sd3'] = float(sdrift(3, prm0.Tau))
     Nc = np.arange(20, 61)
-    Z['cls'] = classify(np.vstack([0.15 * Nc, np.log(sdrift(Nc, prm0.Tau)), 0.1 * np.sin(Nc)]), Nc, cfg, 0.1).astype(float)
+    Z['cls'] = classify(np.vstack([0.15 * Nc, np.log(sdrift(Nc, prm0.Tau)), 0.1 * np.sin(Nc)]), Nc, cfg).astype(float)
+    Z['noise'] = noise_check(cfg)
     A = {}
     for mode in cfg.modes:
         sd = cfg.seeds[:1] if mode == 'cosine' else cfg.seeds
@@ -1091,7 +1183,7 @@ def main(argv=None):
                     print('    branch chance against u: %d caustic records (t <= %g)' % (P['f']['n_caustics'], P['f']['Cf']))
             Ps.append(P)
             print('    A10 %s seed %d: %.1f s' % (mode, seed, time.time() - t1))
-        A[mode] = summarize(Ps, cfg)
+        A[mode] = summarize(Ps, cfg, prm0.Tau)
     K = checks(A, cfg, Z, prm0)
     os.makedirs(cfg.out, exist_ok=True)
     save_results(os.path.join(cfg.out, 'a10_results.npz'), A, Z, K)
