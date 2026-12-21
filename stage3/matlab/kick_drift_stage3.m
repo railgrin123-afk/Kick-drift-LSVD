@@ -28,6 +28,12 @@
 %          medium (annealed, quenched, cosine): growth-law class, shares below m * S_drift(N), the
 %          finite-time exponents, fixed points of the frozen kick, and P7's branch chance against
 %          ln(S / S_drift). Only with S3.A10_ONLY (run 5 below).
+%      A11 does the stretch at which caustics stop forming branches (S*) move with birth time?
+%          ln S*(t) = s0 + gamma ln S_drift(t) per birth window, with each window's own floor and
+%          plateau: gamma = 0 (S* fixed) against gamma = 1 (S* moves like free flight), plus a
+%          linear-t competitor, per-window S*, a seed bootstrap and leave-one-seed-out, and a
+%          model-light alignment score. From the run files only; only with S3.A11_ONLY (run 6).
+%          Status: untested; only static checks were run.
 %      P1-P8 the eight figures of the review, one panel per figure.
 %    Our colours: kd3_palette and its helpers (copied at the very end), also used for the
 %    colour edits of the main part (dot_cmap, cmap_blue_yellow, band_cmap, contours, ...).
@@ -49,6 +55,12 @@
 %       else simulated from the same kicks (S3.A10_MODES x S3.A10_SEEDS; cosine: the first seed);
 %       adds A10 and its checks to stage3_results.mat and draws only the A10 figures.
 %       A full run (2) does not include A10.
+%    6  A11 alone:  RUN.MAIN = false; RUN.STAGE3 = true; S3.CHECK_RUN = false;
+%                   S3.EXTRA_FROM_RUNS = false; S3.A10_ONLY = false; S3.A11_ONLY = true;
+%       reads runs/<mode>_seed<k>.mat only (no simulation, no new kicks; S3.A11_MODES x
+%       S3.A11_SEEDS, modes without run files skipped with a note); fits, bootstrap, checks,
+%       A11_fits.csv, A11_table.csv and only the A11 figures. A full run (2) does not include A11.
+%       Status: untested; only static checks were run.
 %    RUN.MAIN = true runs the stage-2 script first, exactly as before; Stage 3 then runs
 %    after it (RUN.STAGE3). Stage 3 never reads the main run's results.
 %    Output: S3.FOLDER (figures_stage3/) in the folder MATLAB is in.
@@ -85,6 +97,9 @@
 %    A10d_<mode>_ftle              A10e_class_shares            A10f_<mode>_class_map
 %    A10g_branch_chance_vs_free_flight
 %    (A10 figures are drawn only by S3.A10_ONLY, run 5; S3.REPLOT_ONLY does not redraw them.)
+%    A11a_<mode>_raw               A11b_<mode>_drift            A11c_<mode>_Sstar
+%    A11d_gamma_by_definition
+%    (A11 figures are drawn only by S3.A11_ONLY, run 6; S3.REPLOT_ONLY does not redraw them.)
 %    (A3 is drawn as P5-P7.)
 %  ----------------------------------------------------------------------
 %  (the stage-2 header, unchanged:)
@@ -328,10 +343,9 @@ OVERLAY_S_FIELD_ON_DOTS = true;
 % purple overlay (was magenta): material that dropped from S > S_THR to S <= S_THR
 % Banded probe dots scattered over the whole-frame S-field composite
 % (fig 4000). Off: at these densities they cover the S-field they are drawn
-% on without adding anything it does not already show, and the zoom probe
-% grids give the same measurement over a region you choose, on a regular
-% lattice, at a spacing you choose. The probes are still computed and still
-% saved to cycleData; this only stops them being painted over fig 4000.
+% on without adding anything it does not already show. The probes are still
+% computed and still saved to cycleData; this only stops them being painted
+% over fig 4000.
 SHOW_DOTS_ON_S_FIELD = false;
 
 SHOW_Y2B_MAGENTA = true;
@@ -383,7 +397,37 @@ SParams.JITTER_FR = 0.8;       % jitter as fraction of pitch
 % N=12, 17.6% at N=25 and 39.5% at N=40, all of it cancellation and none of
 % it a property of the dynamics.
 SParams.DET_TOL = 5e-3;        % UNUSED (see above); kept so saved metadata stays comparable
-SParams.S_THR   = 2.0;         % your criterion: S <= 2 is low-stretch
+% Low-stretch rule. Drift alone (every kick slope zero) stretches by
+% S_drift(N) = (sqrt(4 + (N*Tau)^2) + N*Tau)/2, the largest singular value of
+% [1 N*Tau; 0 1]: 2.00 at N = 3, 5.19 at N = 10, 6.65 at N = 13, 12.58 at N = 25
+% (Tau = 0.5). A fixed S <= 2 is failed after cycle 3 even by a ray the kicks did
+% not stretch. 'drift' compares S with S_drift over the same cycles that S covers
+% (s_rule_thr at the end of the file); 'fixed' is the old rule, unchanged.
+SParams.S_RULE      = 'fixed';     % 'fixed' (S <= S_THR_FIXED) | 'drift' (S <= S_drift(N))
+SParams.S_THR_FIXED = 2.0;
+SParams.S_THR       = SParams.S_THR_FIXED;   % this cycle's threshold, set again in the loop
+validatestring(SParams.S_RULE, {'fixed', 'drift'});    % errors on anything else
+assert(any(strcmp(SParams.S_RULE, {'fixed', 'drift'})), ...
+       'SParams.S_RULE must be exactly ''fixed'' or ''drift'' (lower case).');
+% RULE_SFX = '' or '_Sdrift'; S_RULE_TXT for titles (TeX: 'S \leq 2.00' or 'S \leq S_{drift}(N_w)');
+% S_RULE_PLAIN for text files; RUN_TAG = [KICK_MODE RULE_SFX]
+if strcmp(SParams.S_RULE, 'drift')
+    RULE_SFX     = '_Sdrift';
+    S_RULE_TXT   = 'S \leq S_{drift}(N_w)';
+    S_RULE_PLAIN = 'S <= S_drift(N) = (sqrt(4 + (N*Tau)^2) + N*Tau)/2, N = the cycles S covers';
+else
+    RULE_SFX     = '';
+    S_RULE_TXT   = sprintf('S \\leq %.2f', SParams.S_THR_FIXED);
+    S_RULE_PLAIN = sprintf('S <= %.2f (fixed)', SParams.S_THR_FIXED);
+end
+S_RULE_GT_TXT = strrep(S_RULE_TXT, '\leq', '>');     % the stretched side, for legends
+RUN_TAG = [KICK_MODE RULE_SFX];
+
+% ---- both rules side by side every cycle (independent of S_RULE; changes no number) ----
+RULE_CMP.ENABLE = true;
+RULE_CMP.ALPHA  = 0.40;                 % tint over the kick-drift image
+RULE_CMP.TEAL   = [33 161 168] / 255;   % low-stretch
+RULE_CMP.YELLOW = [242 212 58] / 255;   % stretched
 
 % dots deposited at START (because you want S vs where we started)
 SParams.DEPOSIT_AT_FINAL = true;
@@ -416,52 +460,6 @@ SParams.S_CLIP_MAX        = 15;    % color scale upper cap for display (logarith
 
 % Contours: to avoid spaghetti, default is ONLY the threshold contour S=2
 SParams.SHOW_ONLY_THR_CONTOUR = true;
-
-% -------------------- ZOOM PROBE GRIDS --------------------
-% A fixed lattice of probe points over a chosen window. Each probe measures S
-% exactly at its own position and is drawn in its S band's colour; probes whose
-% S falls in no band (S > 3.0, or a rejected monodromy) are not drawn at all.
-%
-% The lattice is REGULAR, with no jitter. Smap_dots_snapshot deliberately
-% jitters its probes by JITTER_FR of the pitch, which is right for an unbiased
-% estimate over the whole frame -- an unjittered lattice can beat against
-% structure in S -- but wrong for reading a specific region, where you want the
-% same points every cycle so two cycles can be compared dot for dot.
-ZOOM.ENABLE = true;
-
-% One row per window: [row0 col0 height width], 1-based pixel coordinates of
-% the displayed frame. height/width ARE the zoom resolution, so 400 400 is a
-% 400x400 px region.
-%
-% A window is always shown as a plain rectangle of the frame. If it will not
-% fit, the size is capped at the frame and the origin is pulled back until the
-% whole extent is inside, with a warning naming the window actually used --
-% [1 1 rows cols] is the whole frame, and anything larger resolves to it.
-% Windows used to wrap on the torus instead, which pasted the far side of the
-% frame onto the near side: [761 761 1980 1980] on a 1920x1920 frame put rows
-% 1921-2740 back at rows 1-820, so the bottom of the picture appeared sliced
-% off and stacked above the top.
-% An optional 5th column sets that window's own probe spacing; without it
-% every window uses ZOOM.SPACING. A whole-frame view and a 400x400 view want
-% very different densities, so the defaults differ here.
-ZOOM.WINDOWS = [   1    1 rows cols  8 ; ...   % whole frame, uncropped
-                 761  761  2100  2100  1];
-
-% Default probe spacing in pixels for windows that do not set their own:
-% 1 = every pixel in the window, 2 = every other, 4, 8, ...
-% Cost is (height*width)/spacing^2 monodromies per window per cycle. 400x400
-% at spacing 1 is 160,000, about 4% of one full-frame S-field sweep; the whole
-% frame at spacing 8 is 57,600. Spacing does not bias WHICH probes survive --
-% measured 9.7%, 9.8%, 9.7%, 9.7% of probes in band at spacing 1, 2, 4, 8 --
-% it only sets how densely the surviving structure is sampled.
-ZOOM.SPACING = 2;
-
-% Dot size in points. Large windows need a smaller marker: at whole-frame
-% extent with fine spacing the dots will otherwise cover the picture they sit
-% on, which is the failure mode that made the scattered dots on fig 4000 not
-% worth keeping.
-ZOOM.MARKER     = 12;
-ZOOM.SHOW_IMAGE = true;    % draw the kick-drift frame behind the dots
 
 % -------------------- HAZARD TRACER --------------------
 % A lattice of fixed INITIAL conditions carrying its own running monodromy,
@@ -631,7 +629,8 @@ BANDFIG.FOLDER       = 'saved_band_figures';
 BRANCH.THR           = 2;        % branch: amount >= THR ...
 BRANCH.MINLIFE       = 1;        % ... for at least MINLIFE cycles
 BRANCH.THR_LIST      = [1.5 2 3];  % the branch statistics are repeated at these thresholds
-if ~exist('MODE_TAG', 'var'), MODE_TAG = KICK_MODE; end
+BANDFIG.FILE_SFX     = RULE_SFX;   % other modes' full_cycle_data_<mode><RULE_SFX>.mat (fig D compare)
+if ~exist('MODE_TAG', 'var'), MODE_TAG = RUN_TAG; end
 
 % ============ STAGE 2 (see the top of this file) ============
 % Only READS the run; draws its own random numbers (each seed's kicks, the
@@ -661,19 +660,26 @@ STAGE2.FOLDER       = 'figures_stage2';
 STAGE2.DPI          = 150;
 
 % ---- DOT colours, one per S band (see dot_band_index for the bands) ----
-% Hoisted out of the per-cycle loop: these are constants, and the zoom probe
-% figures need them too.
+% Hoisted out of the per-cycle loop: these are constants.
 % Oranges below S = 2 (darkest = least stretched), blues above (kd3_sbins6).
+% With S_RULE = 'drift' the dots are drawn at S * S_THR_FIXED / S_THR, so the
+% bands are multiples of S_d = S_drift(N_w) (the split at 2 sits at S = S_d).
 dot_cmap = kd3_sbins6();
-dot_band_labels = {'S < 1.5','1.5 - 1.8','1.8 - 2.0', ...
-                   '2.0 - 2.2','2.2 - 2.5','2.5 - 3.0'};
+if strcmp(SParams.S_RULE, 'drift')
+    dot_band_labels = {'S < 0.75 S_d','0.75 - 0.90 S_d','0.90 - 1.00 S_d', ...
+                       '1.00 - 1.10 S_d','1.10 - 1.25 S_d','1.25 - 1.50 S_d'};
+else
+    dot_band_labels = {'S < 1.5','1.5 - 1.8','1.8 - 2.0', ...
+                       '2.0 - 2.2','2.2 - 2.5','2.5 - 3.0'};
+end
 
-% S-field colormap: light blue (low S) -> dark blue (high S), trimmed so its
-% lightest shade still shows on white (kd3_blues). The old name is kept, so its
-% call sites and every cmapS pass-through keep working; it is no longer blue-yellow.
+% S-field colormap: the original teal (low S) -> yellow (high S) quadratic
+% Bezier, on a log colour axis (apply_log_S_cmap).
 nCmap = 256;
 t = linspace(0, 1, nCmap)';
-cmap_blue_yellow = kd3_blues(nCmap, true);
+cmap_blue_yellow = [ 0.0*(1-t).^2 + 0.129*2.*t.*(1-t) + 0.993*t.^2, ...
+                     0.25*(1-t).^2 + 0.566*2.*t.*(1-t) + 0.906*t.^2, ...
+                     0.35*(1-t).^2 + 0.692*2.*t.*(1-t) + 0.144*t.^2 ];
 
 
 % ---- Stage 3: fixed analyses (see header) ----
@@ -757,6 +763,19 @@ S3.A10_P_MAX       = 2;              % fitted p (ln S against ln N) above this =
 S3.A10_P_FLAT      = 0.3;            % fitted p below this (and small S) = bounded
 S3.A10_BOUNDED_S   = 4;              % max S over the window for "bounded"
 S3.A10_LAM_MIN     = 0.02;           % smallest fitted exponent called exponential
+% ---- Stage 3: A11 (CLAUDE_CODE_A11_PROMPT_1.md; a missing line falls back to the value shown) ----
+S3.A11_ONLY     = false;      % true: only A11, from runs/<mode>_seed<k>.mat
+S3.A11_MODES    = {'annealed', 'quenched'};   % modes without run files are skipped with a note
+S3.A11_SEEDS    = S3.SEEDS;
+S3.A11_WINDOWS  = [4 8; 8 12; 12 16; 16 20];  % birth windows (cycles); each must end <= Cf - MINLIFE - 1
+S3.A11_PRIMARY  = 'band_thr20_w4';
+S3.A11_DEFS     = 'all';      % every band_thrXX_wY and line_thrXX_wY in these run files
+S3.A11_BIN      = 0.75;       % ln S bin width (table, alignment score, figures)
+S3.A11_MIN_BIN  = 40;         % caustics per bin (pooled) to enter the table
+S3.A11_BOOT     = 2000;       % seed-bootstrap resamples
+S3.A11_BOOT_RNG = 11;         % rng(S3.A11_BOOT_RNG, 'twister') before the bootstrap
+S3.A11_LNS_ROUND = 0.01;      % fit cells: same seed, record moment and ln S to this; 0 = every caustic alone
+S3.A11_POLISH   = 'primary';  % fminsearch polish after the Levenberg-Marquardt fit: 'primary' | 'all' | 'none'
 % ---- Stage 3: the main script's own constants, copied here (never retyped) ----
 S3.PHYS = struct('Tau', Tau, 'cols', cols, 'rows', rows, 'row0', row0, 'K', K, 'K_STD', K_STD, ...
                  'cf_x', cf_x, 'nJit', 0, 'kick_mode', KICK_MODE, 'run_seed', randomSeed);
@@ -850,10 +869,10 @@ blob_area_history = cell(cycles,1);
 % variable the new run does not rewrite survives, and an array the new run
 % indexes to a smaller size keeps the old run's tail. So the file is removed
 % first and every run starts clean.
-matFileName = "full_cycle_data_" + KICK_MODE + ".mat";
+matFileName = "full_cycle_data_" + RUN_TAG + ".mat";
 % named here, with the MAT file, because the console blob table refers to it
 % before the file itself is written
-blobSummaryName = "blob_summary_" + KICK_MODE + ".txt";
+blobSummaryName = "blob_summary_" + RUN_TAG + ".txt";
 if isfile(matFileName)
     delete(matFileName);
 end
@@ -896,10 +915,6 @@ runMetadata.cycles = cycles;
 
 % Complete S settings
 runMetadata.SParams = SParams;
-
-% Zoom probe grids (windows are stored as REQUESTED; each figure clamps its
-% own window into the frame and warns if it had to)
-runMetadata.ZOOM = ZOOM;
 
 % Hazard tracers and coherence length
 runMetadata.LAG = LAG;
@@ -999,7 +1014,7 @@ end
 % Index N+1 holds cycle N, N = 0..cycles.
 if AN.ENABLE
     an_C     = cycles;
-    an_thr   = SParams.S_THR;
+    an_thr   = s_rule_thr(SParams, 0, Tau);   % reset every cycle (top of the loop)
     an_nrow  = numel(LINE.ROWS);
     an_nbL   = round(cols / LINE.BIN);
     an_nbB   = round(cols / BANDP.BIN);
@@ -1135,6 +1150,13 @@ end
 a_rms_cyc = nan(cycles,1);
 a_max_cyc = nan(cycles,1);
 
+% the low-stretch threshold each cycle used (S_RULE), and both rules side by
+% side (RULE_CMP): column 1 = fixed S <= S_THR_FIXED, column 2 = S <= S_drift(Nw)
+S_THR_hist = nan(cycles,1);
+rc_thr     = nan(cycles,2);
+rc_frac    = nan(cycles,2);
+rc_nblobs  = nan(cycles,2);
+
 % -------------------- RESUME FROM A CHECKPOINT --------------------
 itStart = 1;
 if ~isempty(RESUME_FROM)
@@ -1144,10 +1166,30 @@ if ~isempty(RESUME_FROM)
                'and cycles = %d (a resumed run continues to the length it was started with).'], ...
               RESUME_FROM, ckInfo_.ckpt_mode_, ckInfo_.ckpt_cycles_, ckInfo_.ckpt_mode_, ckInfo_.ckpt_cycles_);
     end
-    ckOwn_ = struct('RESUME_FROM', RESUME_FROM, 'CHECKPOINT', CHECKPOINT);
+    ckOwn_ = struct('RESUME_FROM', RESUME_FROM, 'CHECKPOINT', CHECKPOINT, 'SParams', SParams);
     load(RESUME_FROM);                 % every variable the loop carries, as it stood
     RESUME_FROM = ckOwn_.RESUME_FROM;  % this run's own checkpoint settings
     CHECKPOINT  = ckOwn_.CHECKPOINT;
+    % A checkpoint written before the low-stretch rule existed has no S_RULE
+    % or S_THR_FIXED in its SParams. It used S <= S_THR, so it can continue
+    % only under 'fixed' with the same threshold; the missing fields are then
+    % taken from this run's settings.
+    if ~isfield(SParams, 'S_RULE')
+        if ~strcmp(ckOwn_.SParams.S_RULE, 'fixed') || ckOwn_.SParams.S_THR_FIXED ~= SParams.S_THR
+            error(['RESUME_FROM: %s was written with the fixed rule S <= %.2f; set ' ...
+                   'SParams.S_RULE = ''fixed'' and S_THR_FIXED = %.2f to continue.'], ...
+                  RESUME_FROM, SParams.S_THR, SParams.S_THR);
+        end
+        ckNew_ = setdiff(fieldnames(ckOwn_.SParams), fieldnames(SParams));
+        for ckF_ = 1:numel(ckNew_)
+            SParams.(ckNew_{ckF_}) = ckOwn_.SParams.(ckNew_{ckF_});
+        end
+        clear ckNew_ ckF_
+    end
+    if ~strcmp(SParams.S_RULE, ckOwn_.SParams.S_RULE)
+        error('RESUME_FROM: %s was written with SParams.S_RULE = ''%s''; set it the same to continue.', ...
+              RESUME_FROM, SParams.S_RULE);
+    end
     rng(ckpt_rng_);                    % the random-number state after cycle ckpt_it_
     % the per-cycle fields written so far: the results copy where the checkpoint
     % recorded it, or else next to the checkpoint file (if the folder was moved)
@@ -1164,6 +1206,16 @@ if ~isempty(RESUME_FROM)
 end
 
 for it = itStart:cycles
+    % ---- this cycle's low-stretch threshold (S_RULE) ----
+    % The S-field covers the last min(Nwin, it) kicks; the tracers and the an_*
+    % lines cover all `it` kicks since t = 0. With 'fixed' both are S_THR_FIXED.
+    SParams.S_THR    = s_rule_thr(SParams, min(SParams.Nwin, it), Tau);
+    S_THR_lag_       = s_rule_thr(SParams, it, Tau);
+    S_THR_hist(it)   = SParams.S_THR;
+    if AN.ENABLE
+        an_thr = S_THR_lag_;
+    end
+
     % ---- this cycle's kick profile ----
     switch KICK_MODE
         case 'annealed', dp_x = K * randpot1d_four(cf_x);
@@ -1201,7 +1253,7 @@ for it = itStart:cycles
         tt_    = tr_a.^2 + tr_b.^2 + tr_c.^2 + tr_d.^2;
         S_lag_ = (sqrt(tt_+2) + sqrt(max(tt_-2,0))) / 2;
         clear tt_
-        lowNow_ = S_lag_ <= SParams.S_THR;
+        lowNow_ = S_lag_ <= S_THR_lag_;
 
         % The accumulator's M covers kicks 1..it, which is the window
         % Sfield_snapshot uses only while t0 stays pinned at 0. Past that the
@@ -1259,7 +1311,14 @@ for it = itStart:cycles
                 % Checked over 318,221 re-entry events: zero violations, and
                 % the bound is reached (ratio 0.9999) when the step's
                 % contracting direction lines up with the accumulated stretch.
-                reent_Sprev_hist{it} = tr_Sprev(ent_);
+                % With S_RULE = 'drift' the stored value is S_{N-1} in units of
+                % that cycle's own threshold, S_{N-1}/S_drift(N-1), so the shell
+                % sits just above 1 instead of just above S_THR_FIXED.
+                if strcmp(SParams.S_RULE, 'drift')
+                    reent_Sprev_hist{it} = tr_Sprev(ent_) / s_rule_thr(SParams, it-1, Tau);
+                else
+                    reent_Sprev_hist{it} = tr_Sprev(ent_);
+                end
 
                 % --- dwell: does the cohort that just entered leave faster? ---
                 est_ = tr_lowPrev & ~tr_enteredPrev;
@@ -1377,7 +1436,7 @@ for it = itStart:cycles
 
     % ---- BANDFIG: carry the three bands' material one cycle (reads dp_x only) ----
     if BANDFIG.ENABLE
-        bf = bandfig_step(bf, dp_x, it, Tau, row0, cols, SParams.S_THR, BANDFIG);
+        bf = bandfig_step(bf, dp_x, it, Tau, row0, cols, S_THR_lag_, BANDFIG);
     end
 
     % ---- warp for visualization (pullback) ----
@@ -1413,7 +1472,7 @@ for it = itStart:cycles
 
         nexttile; imshow(stage2_img, []); axis image off; title('AFTER DRIFT');
         drawnow;
-        save_cycle_figure(figA,    "before_kick_drift", it, KICK_MODE);
+        save_cycle_figure(figA,    "before_kick_drift", it, RUN_TAG);
     end
 
     cur = stage2_img;
@@ -1421,6 +1480,7 @@ for it = itStart:cycles
     % ---- choose the "most recent" window start for the S-field plot ----
     Tcur = numel(dp_x_hist);
     Nw   = min(SParams.Nwin, Tcur);
+    SParams.S_THR = s_rule_thr(SParams, Nw, Tau);   % the field's own window (S_RULE)
     t0_recent = max(0, Tcur - Nw);
 
     cycleData.NwinPerCycle(1,it) = uint16(Nw);
@@ -1558,8 +1618,11 @@ for it = itStart:cycles
         % version suggested: ~2.5% of the frame at Nwin=12.
         %
         % The threshold is SParams.S_THR. The previous version tested a
-        % hard-coded 4.8 while every label around it said 2.
+        % hard-coded 4.8 while every label around it said 2. Each field is
+        % tested against its own window's threshold: the previous field covered
+        % min(Nwin, it-1) kicks (the same number as this cycle's with 'fixed').
         y2bMask_final = false(rows, cols);
+        S_THR_prev_ = s_rule_thr(SParams, min(SParams.Nwin, it-1), Tau);
         if SHOW_Y2B_MAGENTA && it > 1 && ~isempty(S_prev_final) && any(valid(:))
             % smaller blocks than the upsampler uses: this loop keeps ~8
             % full-block temporaries alive at once, not two
@@ -1583,7 +1646,7 @@ for it = itStart:cycles
                 Sp = interp2(double(S_prev_final), xq, yq, 'linear');
 
                 y2bMask_final(r0b:r1b, :) = valid(r0b:r1b, :) & isfinite(Sp) & ...
-                                            (Sp > SParams.S_THR) & ...
+                                            (Sp > S_THR_prev_) & ...
                                             (Sfine_final(r0b:r1b, :) <= SParams.S_THR);
             end
             clear Xb Yb y1b x1b xpb x0f i0b i1b dpb ypb xq yq Sp
@@ -1627,7 +1690,8 @@ for it = itStart:cycles
         % cross-check above), so exact-vs-tracers can legitimately part.
         reent_eul_magenta(it) = y2b_frac(it);
         if it > 1 && ~isempty(ScoarsePrev) && nnz(validC) > 0
-            reent_eul_exact(it) = nnz(blueC & (ScoarsePrev > SParams.S_THR)) / nnz(validC);
+            % ScoarsePrev is S over the first Nw-1 kicks of the same orbits
+            reent_eul_exact(it) = nnz(blueC & (ScoarsePrev > s_rule_thr(SParams, Nw-1, Tau))) / nnz(validC);
         end
         clear ScoarsePrev
         if it > 1
@@ -1735,6 +1799,50 @@ for it = itStart:cycles
             it, SParams.S_THR, area_blue_px(it), frac_blue(it), n_blue_blobs(it), ...
             area_yellow_px(it), frac_yellow(it), n_yellow_blobs(it));
 
+        % ---- RULE_CMP: the fixed rule and the drift rule side by side ----
+        % Reads this cycle's field with both thresholds, whatever S_RULE is; it
+        % changes no other number. Column 1 = S <= S_THR_FIXED, column 2 =
+        % S <= S_drift(Nw), Nw = the kicks this field covers. Share and blob
+        % count are taken on the measured lattice (validC, Scoarse), as above.
+        if RULE_CMP.ENABLE && ~isempty(Sfine_final) && any(validC(:))
+            rc_thr(it,:) = [SParams.S_THR_FIXED, (sqrt(4 + (Nw*Tau)^2) + Nw*Tau) / 2];
+            for rcq_ = 1:2
+                rcLow_ = validC & (Scoarse <= rc_thr(it,rcq_));
+                rc_frac(it,rcq_)   = nnz(rcLow_) / nnz(validC);
+                rc_nblobs(it,rcq_) = blob_stats_any(rcLow_, SParams.BLOB_CONN);
+            end
+            fprintf(['  rules | fixed S<=%.2f: share %.4f, blobs %4d | ' ...
+                     'drift S<=S_drift(%d)=%.2f: share %.4f, blobs %4d\n'], ...
+                    rc_thr(it,1), rc_frac(it,1), rc_nblobs(it,1), ...
+                    Nw, rc_thr(it,2), rc_frac(it,2), rc_nblobs(it,2));
+
+            figR = figure(fignum(FIG_OFFSET + 4100, it, KEEP_FIGS_PER_CYCLE)); clf;
+            set(figR, 'Color','w', 'Position',[60 60 1600 820], ...
+                'Name', sprintf('Cycle %d: low-stretch set, fixed rule vs drift rule', it));
+            rcTl_ = tiledlayout(figR, 1, 2, 'TileSpacing','compact', 'Padding','compact');
+            rcName_ = {sprintf('fixed: S \\leq %.2f', rc_thr(it,1)), ...
+                       sprintf('drift: S \\leq S_{drift}(%d) = %.2f', Nw, rc_thr(it,2))};
+            for rcq_ = 1:2
+                rcAx_ = nexttile(rcTl_);
+                imshow(stage2_img, [], 'Parent', rcAx_);
+                axis(rcAx_, 'image', 'off');
+                hold(rcAx_, 'on');
+                rcLowF_ = valid & (Sfine_final <= rc_thr(it,rcq_));
+                overlay_mask_rgb(rcLowF_,           RULE_CMP.TEAL,   RULE_CMP.ALPHA);
+                overlay_mask_rgb(valid & ~rcLowF_, RULE_CMP.YELLOW, RULE_CMP.ALPHA);
+                contour(rcAx_, Sfine_final, rc_thr(it,rcq_)*[1 1], ...
+                        'LineColor', C.orange, 'LineWidth', 1.2);
+                title(rcAx_, sprintf('%s | share %.3f, %d blobs', ...
+                                     rcName_{rcq_}, rc_frac(it,rcq_), rc_nblobs(it,rcq_)));
+                hold(rcAx_, 'off');
+            end
+            title(rcTl_, sprintf(['cycle %d, N_w = %d: low stretch (teal) and the rest (yellow) ' ...
+                                  'under each rule; share and blobs on the measured lattice'], it, Nw));
+            drawnow;
+            save_cycle_figure(figR, "rule_compare", it, RUN_TAG);
+            clear rcLow_ rcLowF_ rcAx_ rcTl_ rcName_ rcq_
+        end
+
         figS = figure(fignum(FIG_OFFSET + 5000, it, KEEP_FIGS_PER_CYCLE)); clf;
         set(figS,'Color','w','Position',[1000 80 900 900], ...
             'Name', sprintf('Cycle %d: S-field at CURRENT locations (banded regions)', it));
@@ -1746,7 +1854,12 @@ for it = itStart:cycles
         %   4: 1.5<=S<1.8      10: 3.0<S<=3.5
         %   5: 1.8<=S<=2.0     11: 3.5<S<=4.0
         %   6: 2.0<S<=2.2      12: S>4.0
+        % With S_RULE = 'drift' the field is scaled by S_THR_FIXED/S_THR first,
+        % so the same edges read in units of this cycle's S_drift(Nw): edge
+        % S_THR_FIXED is S = S_drift. With 'fixed' the scale is exactly 1.
+        sScale_ = SParams.S_THR_FIXED / SParams.S_THR;
         Sf = Sfine_final;
+        if sScale_ ~= 1, Sf = Sf * sScale_; end
         Mf = maskFine_final;
         Lband = zeros(size(Sf), 'uint8');
         Lband(Mf & Sf <  1.0)                        = 1;
@@ -1778,6 +1891,10 @@ for it = itStart:cycles
             visualization.SAlpha = SParams.FIELD_ALPHA;
 
             visualization.ContourLevel = SParams.S_THR;
+            if strcmp(SParams.S_RULE, 'drift')
+                % the level moves with Nw: cycleData.S_THR_hist holds each cycle's
+                visualization.ContourLevel = NaN;
+            end
             visualization.ContourColor = C.orange;
             visualization.ContourLineWidth = 1.1;
 
@@ -1804,11 +1921,29 @@ for it = itStart:cycles
         caxis([1.0, 12.5]);
         cb = colorbar;
         cb.Ticks      = 1:12;
-        cb.TickLabels = {'S<1.0','1.0-1.3','1.3-1.5','1.5-1.8','1.8-2.0', ...
-                         '2.0-2.2','2.2-2.5','2.5-2.7','2.7-3.0','3.0-3.5', ...
-                         '3.5-4.0','S>4.0'};
-        title(sprintf('cycle %d: S at CURRENT location (x_N,y_N) - banded regions | Nwin=%d, t0=%d', ...
-              it, Nw, t0_recent));
+        if strcmp(SParams.S_RULE, 'drift')
+            bE_ = [1.0 1.3 1.5 1.8 2.0 2.2 2.5 2.7 3.0 3.5 4.0] / SParams.S_THR_FIXED;
+            bL_ = cell(1, 12);
+            bL_{1} = sprintf('<%.2f', bE_(1));
+            for bq_ = 2:11
+                bL_{bq_} = sprintf('%.2f-%.2f', bE_(bq_-1), bE_(bq_));
+            end
+            bL_{12} = sprintf('>%.2f', bE_(11));
+            cb.TickLabels = bL_;
+            cb.Label.String = 'S / S_{drift}(N_w)';
+            clear bE_ bL_ bq_
+        else
+            cb.TickLabels = {'S<1.0','1.0-1.3','1.3-1.5','1.5-1.8','1.8-2.0', ...
+                             '2.0-2.2','2.2-2.5','2.5-2.7','2.7-3.0','3.0-3.5', ...
+                             '3.5-4.0','S>4.0'};
+        end
+        if strcmp(SParams.S_RULE, 'drift')
+            title(sprintf(['cycle %d: S / S_{drift}(%d) = S / %.2f at CURRENT location (x_N,y_N) ' ...
+                           '- banded regions | Nwin=%d, t0=%d'], it, Nw, SParams.S_THR, Nw, t0_recent));
+        else
+            title(sprintf('cycle %d: S at CURRENT location (x_N,y_N) - banded regions | Nwin=%d, t0=%d', ...
+                  it, Nw, t0_recent));
+        end
 
         hold on;
         % ---- orange S = 2 boundary line on top ----
@@ -1817,7 +1952,7 @@ for it = itStart:cycles
 
         hold off;
         drawnow;
-        save_cycle_figure(figS,    "banded_S_field", it, KICK_MODE);
+        save_cycle_figure(figS,    "banded_S_field", it, RUN_TAG);
 
         % ---- S-field at CURRENT (FINAL) locations: standalone heatmap ----
         if ~isempty(Sfine_final)
@@ -1850,7 +1985,7 @@ for it = itStart:cycles
 
             hold off;
             drawnow;
-            save_cycle_figure(figSF,   "continuous_S_field", it, KICK_MODE);
+            save_cycle_figure(figSF,   "continuous_S_field", it, RUN_TAG);
         end
 
         % ---- 3-PANEL HISTOGRAM of S distribution per cycle ----
@@ -1874,7 +2009,7 @@ for it = itStart:cycles
                       'LabelHorizontalAlignment','left');
             end
             xline(SParams.S_THR, '-', 'Color',[0 0 0], 'LineWidth',1.4, ...
-                  'Label','S=2.0 threshold','LabelHorizontalAlignment','left');
+                  'Label',sprintf('S_{THR}=%.2f', SParams.S_THR),'LabelHorizontalAlignment','left');
             xlim([0 2.0]); grid on;
             xlabel('S level'); ylabel('pixel count');
             title(sprintf('Low-stretch (0 <= S <= 2.0)  n=%d', numel(seg1)));
@@ -1945,7 +2080,7 @@ for it = itStart:cycles
             hb(2).FaceColor = [0.95 0.55 0.10];   % yellow-side -> orange bar
             hold on;
             xline(SParams.S_THR, '-', 'Color',[0 0 0], 'LineWidth',1.4, ...
-                  'Label','S=2.0','LabelHorizontalAlignment','left');
+                  'Label',sprintf('S_{THR}=%.2f', SParams.S_THR),'LabelHorizontalAlignment','left');
             xlim([0 2.0]); grid on;
             xlabel('S level'); ylabel('pixel count');
             title(sprintf('S<=2 by color in the OLD blue-yellow map  teal=%d  yellow-spill=%d', ...
@@ -1976,7 +2111,7 @@ for it = itStart:cycles
             hb5(2).FaceColor = [0.95 0.55 0.10];   % yellow-side -> orange bar
             hold on;
             xline(SParams.S_THR, '-', 'Color',[0 0 0], 'LineWidth',1.4, ...
-                  'Label','S=2.0','LabelHorizontalAlignment','right');
+                  'Label',sprintf('S_{THR}=%.2f', SParams.S_THR),'LabelHorizontalAlignment','right');
             xlim([2.0 cax_hi]); grid on;
             xlabel('S level'); ylabel('pixel count');
             title(sprintf('2.0<S<=%.1f by color in the OLD blue-yellow map  yellow=%d  blue-spill=%d', ...
@@ -1987,7 +2122,7 @@ for it = itStart:cycles
             sgtitle(sprintf('Cycle %d: S-level distributions  (total valid=%d)  log-caxis=[%.2f, %.2f]', ...
                     it, numel(Svals), cax_lo, cax_hi), 'FontWeight','bold');
             drawnow;
-            save_cycle_figure(figH,    "S_histograms", it, KICK_MODE);
+            save_cycle_figure(figH,    "S_histograms", it, RUN_TAG);
 
             % ---- PER-CYCLE BLOB MAP (mirrors final blob figure 7001) ----
             figBlob = figure(fignum(FIG_OFFSET + 8000, it, KEEP_FIGS_PER_CYCLE)); clf;
@@ -2070,7 +2205,7 @@ for it = itStart:cycles
                 end
             end
             hold off; drawnow;
-            save_cycle_figure(figBlob, "blob_map", it, KICK_MODE);
+            save_cycle_figure(figBlob, "blob_map", it, RUN_TAG);
 
         end
     else
@@ -2116,9 +2251,12 @@ for it = itStart:cycles
                                  min(0.60, SParams.TRANS_ALPHA + 0.10));
             end
 
-            % BANDED DOTS: each dot colored by its S-band
+            % BANDED DOTS: each dot colored by its S-band (bands in units of
+            % S_drift(Nw) with S_RULE = 'drift': S scaled by S_THR_FIXED/S_THR,
+            % a scale of exactly 1 with 'fixed')
             if SHOW_DOTS_ON_S_FIELD
-                plot_banded_dots([xyLow; xyHigh], [sLow; sHigh], dot_cmap);
+                plot_banded_dots([xyLow; xyHigh], ...
+                                 [sLow; sHigh] * (SParams.S_THR_FIXED / SParams.S_THR), dot_cmap);
             end
 
             % the probe counts belong in the title only when the probes are
@@ -2134,7 +2272,7 @@ for it = itStart:cycles
 
             hold off;
             drawnow;
-            save_cycle_figure(figC,    "S_on_kick_drift", it, KICK_MODE);
+            save_cycle_figure(figC,    "S_on_kick_drift", it, RUN_TAG);
         end
 
         % store for next cycle comparison
@@ -2162,27 +2300,6 @@ for it = itStart:cycles
                              cmap_blue_yellow, BANDFIG, MODE_TAG, bfFolder);
         end
         clear bfPic_ bfY0_ bfk_
-    end
-
-    % ============ FIGURE: ZOOM PROBE GRIDS ============
-    % One figure per window, gated only by ZOOM.ENABLE: the probes are
-    % measured directly at their own positions, so this needs neither the
-    % dot pipeline nor the S-field lattice and stays exact whatever
-    % FIELD_STEP is set to.
-    if ZOOM.ENABLE && ~isempty(ZOOM.WINDOWS)
-        for wIdx = 1:size(ZOOM.WINDOWS, 1)
-            [nKeptZ, figZ, nTotZ, spZ] = zoom_probe_figure( ...
-                fignum(FIG_OFFSET + 9000 + 100*wIdx, it, KEEP_FIGS_PER_CYCLE), ...
-                sprintf('Cycle %d: zoom probe grid %d', it, wIdx), ...
-                stage2_img, ZOOM.WINDOWS(wIdx,:), ZOOM, ...
-                dp_x_hist, row0, Tau, rows, cols, t0_recent, Nw, ...
-                dot_cmap, dot_band_labels, ...
-                sprintf('cycle %d zoom %d', it, wIdx));
-
-            save_cycle_figure(figZ, sprintf("zoom_probes_w%d", wIdx), it, KICK_MODE);
-            fprintf('  zoom %d: %d of %d probes in band (spacing %d px)\n', ...
-                    wIdx, nKeptZ, nTotZ, spZ);
-        end
     end
 
     % ---- CHECKPOINT after this cycle (saves only; changes nothing) ----
@@ -2264,6 +2381,54 @@ cycleData.xi_x      = xi_x;
 cycleData.xi_y      = xi_y;
 cycleData.xi_R2     = xi_R2;
 
+% -------------------- LOW-STRETCH RULE: threshold per cycle, both rules --------------------
+cycleData.S_RULE     = SParams.S_RULE;
+cycleData.S_THR_hist = S_THR_hist;     % the S-field's threshold at each cycle
+cycleData.rule_cmp   = struct('thr', rc_thr, 'frac', rc_frac, 'nblobs', rc_nblobs, ...
+                              'cols', {{'fixed S <= S_THR_FIXED', 'drift S <= S_drift(Nw)'}});
+% post-loop text for the an_* threshold (Parts 1-4): the number with 'fixed',
+% the rule with 'drift', where it moves with N
+if strcmp(SParams.S_RULE, 'drift')
+    an_thr_txt = 'S_drift(N)';   an_thr_tex = 'S_{drift}(N)';
+else
+    an_thr_txt = sprintf('%g', SParams.S_THR_FIXED);   an_thr_tex = an_thr_txt;
+end
+
+if RULE_CMP.ENABLE && any(isfinite(rc_frac(:)))
+    figure(FIG_OFFSET + 6460); clf;
+    set(gcf, 'Color', 'w', 'Position', [120 80 1100 440], ...
+        'Name', 'Low-stretch set: fixed rule vs drift rule, per cycle');
+    tiledlayout(1, 2, 'TileSpacing', 'compact', 'Padding', 'compact');
+    rcLeg_ = {sprintf('fixed: S \\leq %.2f', SParams.S_THR_FIXED), 'drift: S \\leq S_{drift}(N_w)'};
+    rcCol_ = [RULE_CMP.TEAL; C.orange];
+    nexttile;
+    for rcq_ = 1:2
+        ok_ = isfinite(rc_frac(:,rcq_)) & rc_frac(:,rcq_) > 0;
+        semilogy(find(ok_), rc_frac(ok_,rcq_), 'o-', 'LineWidth', 1.5, 'Color', rcCol_(rcq_,:));  hold on;
+    end
+    hold off;  grid on;  xlabel('cycle');  ylabel('low-stretch share of the measured lattice');
+    title('share under each rule');  legend(rcLeg_, 'Location', 'best');
+    nexttile;
+    for rcq_ = 1:2
+        ok_ = isfinite(rc_nblobs(:,rcq_)) & rc_nblobs(:,rcq_) > 0;
+        semilogy(find(ok_), rc_nblobs(ok_,rcq_), 'o-', 'LineWidth', 1.5, 'Color', rcCol_(rcq_,:));  hold on;
+    end
+    hold off;  grid on;  xlabel('cycle');  ylabel('blob count (measured lattice)');
+    title('blobs under each rule');  legend(rcLeg_, 'Location', 'best');
+    sgtitle(sprintf('%s: low-stretch set under the fixed rule and the drift rule (S_RULE in use: %s)', ...
+                    KICK_MODE, SParams.S_RULE), 'Interpreter', 'none');
+
+    fprintf('\nLow-stretch rules side by side (share and blobs on the measured lattice):\n');
+    fprintf('  cycle  Nw  | fixed thr  share    blobs | drift thr  share    blobs\n');
+    for it_ = 1:cycles
+        if ~isfinite(rc_thr(it_,1)), continue; end
+        fprintf('  %5d %3d  | %9.3f %8.5f %6d | %9.3f %8.5f %6d\n', it_, ...
+                double(cycleData.NwinPerCycle(1,it_)), rc_thr(it_,1), rc_frac(it_,1), rc_nblobs(it_,1), ...
+                rc_thr(it_,2), rc_frac(it_,2), rc_nblobs(it_,2));
+    end
+    clear rcLeg_ rcCol_ rcq_ ok_ it_
+end
+
 % Save the final kick-drift frame separately for convenient access
 finalClipped = min(max(final_img,0),1);
 cycleData.finalRGB = uint8(round(255*finalClipped));
@@ -2282,8 +2447,8 @@ xlabel('cycle');
 % fraction of valid S-field pixels = ((# of valid pixels S <= 2)/valid
 % pixels) + ((# of valid pixels S > 2)/valid pixels) = 1
 ylabel('fraction of valid S-field pixels'); %Out of all the start-pixels where we computed S, what percent are low-stretch (or high-stretch)
-title(sprintf('Area fractions from S-field: low stretch S<=%.2f, stretched S>%.2f', SParams.S_THR, SParams.S_THR));
-legend('low stretch (S<=2)','stretched (S>2)','Location','best');
+title(sprintf('Area fractions from S-field: low stretch %s, stretched %s', S_RULE_TXT, S_RULE_GT_TXT));
+legend(['low stretch (' S_RULE_TXT ')'], ['stretched (' S_RULE_GT_TXT ')'], 'Location','best');
 
 % ===================== EXTRA FIGURES: AREA + BLOBS vs CYCLE =====================
 
@@ -2296,8 +2461,8 @@ plot(1:cycles, frac_blue,  'o-','LineWidth',1.4); hold on;
 plot(1:cycles, frac_yellow,'o-','LineWidth',1.4);
 grid on; ylim([0 1]);
 xlabel('cycle'); ylabel('area fraction (within valid S-field)');
-title('Total area fraction: low stretch (S<=2) vs stretched (S>2)');
-legend('low stretch (S<=2)','stretched (S>2)','Location','best');
+title(['Total area fraction: low stretch (' S_RULE_TXT ') vs stretched (' S_RULE_GT_TXT ')']);
+legend(['low stretch (' S_RULE_TXT ')'], ['stretched (' S_RULE_GT_TXT ')'], 'Location','best');
 
 nexttile;
 plot(1:cycles, area_blue_px,  'o-','LineWidth',1.4); hold on;
@@ -2311,14 +2476,14 @@ legend('low-stretch area','stretched area','Location','best');
 % ============ FIGURE: purple transition area vs cycle ============
 figure(FIG_OFFSET + 6300); clf;
 set(gcf,'Color','w','Position',[120 80 900 420], ...
-    'Name', sprintf('Dropped below S<=%.2f (same material) vs cycle', SParams.S_THR));
+    'Name', ['Dropped below ' strrep(S_RULE_TXT, '\leq', '<=') ' (same material) vs cycle']);
 tiledlayout(1,2,'TileSpacing','compact','Padding','compact');
 
 nexttile;
 plot(1:cycles, y2b_frac, 'o-','LineWidth',1.5,'Color',C.purple);
 grid on;
 xlabel('cycle'); ylabel('fraction of valid pixels');
-title(sprintf('Material that fell to S<=%.2f (was >%.2f)', SParams.S_THR, SParams.S_THR));
+title(['Material that fell to ' S_RULE_TXT ' (was ' S_RULE_GT_TXT ')']);
 
 nexttile;
 plot(1:cycles, y2b_area_px, 'o-','LineWidth',1.5,'Color',C.purple);
@@ -2336,7 +2501,7 @@ plot(1:cycles, total_low_blob_area_px_fullres, 'o-', 'LineWidth', 1.6);
 grid on;
 xlabel('cycle');
 ylabel('total area of all low-stretch blobs (pixels)');
-title(sprintf('All low-stretch blobs total area vs cycle  (S \\leq %.2f)', SParams.S_THR));
+title(['All low-stretch blobs total area vs cycle  (' S_RULE_TXT ')']);
 legend('all low-stretch blobs total area', 'Location','best');
 
 drawnow;
@@ -2639,9 +2804,8 @@ if ~isempty(haveB)
         if q > nC - ncH, xlabel('blob area (px^2)'); end
         if mod(q-1, ncH) == 0, ylabel('number of blobs'); end
     end
-    sgtitle(sprintf(['Low-stretch (S \\leq %.1f) blob-area distribution per cycle' ...
-                     '   |   shared log bins, dashed line = median'], ...
-                    SParams.S_THR), 'FontWeight','bold');
+    sgtitle(['Low-stretch (' S_RULE_TXT ') blob-area distribution per cycle' ...
+             '   |   shared log bins, dashed line = median'], 'FontWeight','bold');
 
     fprintf('\nLow-stretch blob-area distribution:\n');
     fprintf('  %-6s %-8s %-9s %-9s %-11s %-11s %s\n', ...
@@ -2678,8 +2842,9 @@ if LAG.ENABLE && any(lag_valid)
     set(hL,'AlphaData', SParams.FIELD_ALPHA * ones(size(Sst)));
     colormap(gca, cmap_blue_yellow); colorbar;
     apply_log_S_cmap(gca, SParams.S_CLIP_MAX);
+    thrL_ = s_rule_thr(SParams, itL, Tau);   % S_start at itL covers kicks 1..itL
     contour(linspace(1,cols,size(Sst,2)), linspace(1,rows,size(Sst,1)), ...
-            Sst, [SParams.S_THR SParams.S_THR], 'LineColor', C.orange, 'LineWidth',1.5);
+            Sst, [thrL_ thrL_], 'LineColor', C.orange, 'LineWidth',1.5);
     title(sprintf(['S at SEED position, N=%d, on img0  |  seed spacing %d px' ...
                    '  |  low fraction %.4f'], ...
                   itL, LAG.STEP, haz_f(itL)));
@@ -2887,22 +3052,30 @@ if LAG.ENABLE && ~isempty(haveR)
     % one step can undo at most one step of stretch. Measured: pooled median
     % 2.22, ~80% from within 0.5 of S_THR, tail to ~5.5 where the kick slope
     % is steepest.
+    % With S_RULE = 'drift' reent_Sprev_hist holds S_{N-1}/S_drift(N-1), so
+    % the threshold is 1 and the shell edge 1.25; with 'fixed' they are
+    % S_THR_FIXED and S_THR_FIXED + 0.5, as before.
+    if strcmp(SParams.S_RULE, 'drift')
+        reThr_ = 1;  reShell_ = 1.25;  reVar_ = 'S_{N-1}/S_{drift}(N-1)';
+    else
+        reThr_ = SParams.S_THR_FIXED;  reShell_ = SParams.S_THR_FIXED + 0.5;  reVar_ = 'S';
+    end
     nexttile;
     allSp = double(vertcat(reent_Sprev_hist{haveR}));
-    upperS = max(SParams.S_THR + 0.5, min(max(allSp), 8));
-    histogram(allSp, linspace(SParams.S_THR, upperS, 61), ...
+    upperS = max(reShell_, min(max(allSp), 8));
+    histogram(allSp, linspace(reThr_, upperS, 61), ...
               'FaceColor',[0.30 0.55 0.85], 'EdgeColor','none', ...
               'Normalization','probability');
     hold on;
     xline(median(allSp), '--', sprintf('median %.3f', median(allSp)), ...
           'Color', C.ink, 'LineWidth',1.4, 'LabelVerticalAlignment','top');
     grid on;
-    xlabel('S at N-1 of a parcel that re-entered at N');
+    xlabel([reVar_ ' at N-1 of a parcel that re-entered at N']);
     ylabel('share of re-entry events');
     title({sprintf('Where re-entrants come from  (n = %d, cycles %d-%d)', ...
                    numel(allSp), haveR(1), haveR(end)), ...
-           sprintf('%.0f%% from S \\leq %.1f  --  bounded by S_{THR}\\cdot\\sigma_{max}(J_N)', ...
-                   100*mean(allSp <= SParams.S_THR + 0.5), SParams.S_THR + 0.5)}, ...
+           sprintf('%.0f%% from %s \\leq %.2f  --  bounded by S_{THR}\\cdot\\sigma_{max}(J_N)', ...
+                   100*mean(allSp <= reShell_), reVar_, reShell_)}, ...
           'FontSize', 9);
 
     % --- (2) dwell: do re-entrants churn straight back out? ---
@@ -2959,12 +3132,12 @@ if LAG.ENABLE && ~isempty(haveR)
         title('One event, three measurements', 'FontSize', 9);
     end
 
-    fprintf('\nRe-entry: S at N-1 of re-entrants, per cycle\n');
-    fprintf('  %-5s %-8s %-8s %-8s %-8s %s\n','N','n','median','p10','p90','<= S_THR+0.5');
+    fprintf('\nRe-entry: %s at N-1 of re-entrants, per cycle\n', strrep(strrep(reVar_, '_{', '_'), '}', ''));
+    fprintf('  %-5s %-8s %-8s %-8s %-8s %s\n','N','n','median','p10','p90', sprintf('<= %.2f', reShell_));
     for q = haveR
         v = double(reent_Sprev_hist{q});
         fprintf('  %-5d %-8d %-8.3f %-8.2f %-8.2f %.1f%%\n', q, numel(v), median(v), ...
-                pct_nt(v,10), pct_nt(v,90), 100*mean(v <= SParams.S_THR + 0.5));
+                pct_nt(v,10), pct_nt(v,90), 100*mean(v <= reShell_));
     end
     fprintf('\nRe-entry measured three ways (fraction of frame)\n');
     fprintf('  %-5s %-10s %-10s %-10s %-14s %s\n', ...
@@ -3031,6 +3204,7 @@ step_fin  = SParams.FIELD_STEP;
 cellA_fin = step_fin^2;
 
 valid_fin     = maskCfin & isfinite(Scfin);
+SParams.S_THR = s_rule_thr(SParams, Nw_fin, Tau);   % the final window's threshold (S_RULE)
 low_mask_fin  = valid_fin & (Scfin <= SParams.S_THR);
 high_mask_fin = valid_fin & (Scfin >  SParams.S_THR);
 
@@ -3147,6 +3321,7 @@ fid = fopen(blobSummaryName,'w');
 fprintf(fid,'FINAL LOW-STRETCH BLOB SUMMARY\n');
 fprintf(fid,'Simulation: cycles=%d | Nwin=%d | S_THR=%.2f\n', ...
         cycles, Nw_fin, SParams.S_THR);
+fprintf(fid,'Low-stretch rule: %s\n', S_RULE_PLAIN);
 fprintf(fid,'Image size: %d rows x %d cols\n\n', rows, cols);
 fprintf(fid,'Global:\n');
 fprintf(fid,'  Total valid pixels  : %d\n',         tot_valid);
@@ -3352,7 +3527,7 @@ if AN.ENABLE
     end
 
     % ------------------------------------------------ 1A(iv) correlations
-    fprintf('1A(iv) corr across x of rho with frac S<=%g and with mean(-r), mean of %d rows (Pearson):\n', an_thr, an_nrow);
+    fprintf('1A(iv) corr across x of rho with frac S<=%s and with mean(-r), mean of %d rows (Pearson):\n', an_thr_txt, an_nrow);
     for Nn_ = intersect([5 10 20 40 60 an_C], 1:an_C)
         fprintf('    N = %2d:  %+.3f   %+.3f\n', Nn_, an_nanmean(an_corr_low(:,Nn_+1,1)), ...
                 an_nanmean(an_corr_negr(:,Nn_+1,1)));
@@ -3609,7 +3784,7 @@ if AN.ENABLE
     set(gcf, 'Color', 'w', 'Name', 'rho correlations');
     tiledlayout(1, 2, 'TileSpacing', 'compact');
     nexttile;  plot(an_Nv, squeeze(an_corr_low(:,:,1)).', '-');  yline(0, ':', 'Color', C.ink);
-    xlabel('N');  ylabel('Pearson r');  title(sprintf('\\rho vs local fraction S \\leq %g', an_thr));
+    xlabel('N');  ylabel('Pearson r');  title(sprintf('\\rho vs local fraction S \\leq %s', an_thr_tex));
     legend(an_rowlab(1:min(an_nrow,3)), 'Location', 'best');
     nexttile;  plot(an_Nv, squeeze(an_corr_negr(:,:,1)).', '-');  yline(0, ':', 'Color', C.ink);
     xlabel('N');  ylabel('Pearson r');  title('\rho vs local mean of -r');
@@ -3619,7 +3794,7 @@ if AN.ENABLE
     an_BR = cell(1, 3);  an_BR{an_me} = an_br;
     for m_ = 1:3
         if m_ == an_me, continue; end
-        fn_ = ['full_cycle_data_' an_modes{m_} '.mat'];
+        fn_ = ['full_cycle_data_' an_modes{m_} RULE_SFX '.mat'];   % same S_RULE only
         if exist(fn_, 'file') == 2
             try
                 t_ = load(fn_, 'an_br');
@@ -3724,7 +3899,7 @@ if AN.ENABLE
         an_P2{an_me} = struct('pool', an_pool, 'h_re', an_h_re, 'h_ex', an_h_ex);
         for m_ = 1:3
             if m_ == an_me, continue; end
-            fn_ = ['full_cycle_data_' an_modes{m_} '.mat'];
+            fn_ = ['full_cycle_data_' an_modes{m_} RULE_SFX '.mat'];   % same S_RULE only
             if exist(fn_, 'file') == 2
                 try
                     t_ = load(fn_, 'an_part2');
@@ -3823,7 +3998,11 @@ if AN.ENABLE
     fill([nq_ fliplr(nq_)], [Q_(:,2).' fliplr(Q_(:,6).')], an_mcol(an_me,:), 'FaceAlpha', 0.20, 'EdgeColor', 'none');
     fill([nq_ fliplr(nq_)], [Q_(:,3).' fliplr(Q_(:,5).')], an_mcol(an_me,:), 'FaceAlpha', 0.35, 'EdgeColor', 'none');
     plot(nq_, Q_(:,4), '-', 'Color', an_mcol(an_me,:), 'LineWidth', 1.5);
-    yline(log10(an_thr), '--', 'Color', C.ink);  hold off;
+    if strcmp(SParams.S_RULE, 'drift')   % the threshold moves with N
+        plot(nq_, log10(s_rule_thr(SParams, min(SParams.Nwin, nq_), Tau)), '--', 'Color', C.ink);  hold off;
+    else
+        yline(log10(an_thr), '--', 'Color', C.ink);  hold off;
+    end
     xlabel('N');  ylabel('log_{10} S');  legend({'1-99%', '10-90%', '25-75%', 'median', 'S_{THR}'}, 'Location', 'northwest');
     title(sprintf('%s: quantile fan of S', KICK_MODE));
 
@@ -3920,10 +4099,11 @@ if AN.ENABLE
         for j_ = 1:numel(an_joint)
             nexttile;  H_ = an_joint(j_).H.';  H_(H_ <= 0) = NaN;
             imagesc(an_RB(1:end-1) + 0.125, an_SB(1:end-1) + 0.125, log10(H_));  set(gca, 'YDir', 'normal');
-            hold on;  plot([0 30], [0 30], '--', 'Color', C.ink);  xline(log(an_thr), '-', 'Color', C.ink2);  yline(log(an_thr), '-', 'Color', C.ink2);  hold off;
+            thrJ_ = s_rule_thr(SParams, an_joint(j_).N, Tau);   % the threshold this record used
+            hold on;  plot([0 30], [0 30], '--', 'Color', C.ink);  xline(log(thrJ_), '-', 'Color', C.ink2);  yline(log(thrJ_), '-', 'Color', C.ink2);  hold off;
             hi_ = max(4, 0.4*an_joint(j_).N);  xlim([-3 hi_]);  ylim([0 hi_]);
             xlabel('r = ln|tangent|');  ylabel('ln S');
-            title(sprintf('N = %d: P(S\\leq2 | r\\leq ln2) = %.3f', an_joint(j_).N, an_joint(j_).P_lowS_given_lowr));
+            title(sprintf('N = %d: P(S\\leq%.3g | r\\leq ln %.3g) = %.3f', an_joint(j_).N, thrJ_, thrJ_, an_joint(j_).P_lowS_given_lowr));
         end
         sgtitle(sprintf('%s: r vs ln S on the launched lines (dashed: ln S = r; S \\geq e^r always)', KICK_MODE));
     end
@@ -3931,8 +4111,12 @@ end
 
 %% ==================== BANDFIG: figures C and D, checks, save ====================
 if BANDFIG.ENABLE
+    % the threshold only labels the stacked low-stretch figure; with 'drift'
+    % each cycle used its own S_drift(N), so the label names the rule
+    bfThr_ = SParams.S_THR_FIXED;
+    if strcmp(SParams.S_RULE, 'drift'), bfThr_ = 'S_drift(N)'; end
     bfOut = bandfig_finish(bf, BANDFIG, BRANCH, MODE_TAG, bfFolder, KICK_MODE, randomSeed, ...
-                           rows, cols, dp_x_hist{1}, Tau, SParams.S_THR);
+                           rows, cols, dp_x_hist{1}, Tau, bfThr_);
     cycleData.bandfig      = bfOut.save;
     cycleData.bandfig_maps = bfOut.maps;     % fine-time maps, read by the other modes' comparison figure
     fprintf('BANDFIG: figures in %s/, results saved to %s as bandfig and bandfig_maps.\n', bfFolder, matFileName);
@@ -3962,6 +4146,7 @@ summaryFigs = { ...
     6100, 'area_fraction_and_pixels_vs_cycle'; ...
     6300, 'magenta_transition_area_vs_cycle';  ...
     6400, 'total_blob_area_vs_cycle';          ...
+    6460, 'rule_compare_vs_cycle';             ...
     6500, 'low_stretch_decay_log_fit';         ...
     6600, 'coherence_length_xi';               ...
     6700, 'hazard_rate_and_fluxes';            ...
@@ -4001,12 +4186,12 @@ for q = 1:size(summaryFigs, 1)
     if isempty(fh)
         continue;               % switched off, or no data to draw this run
     end
-    fname = sprintf('fig%d_%s_%s.fig', summaryFigs{q,1}, summaryFigs{q,2}, KICK_MODE);
+    fname = sprintf('fig%d_%s_%s.fig', summaryFigs{q,1}, summaryFigs{q,2}, RUN_TAG);
     savefig(fh(1), fullfile(sumFolder, fname));
     nSaved = nSaved + 1;
 end
 fprintf('Saved %d summary figures to %s/  (file names end in _%s.fig)\n', ...
-        nSaved, sumFolder, KICK_MODE);
+        nSaved, sumFolder, RUN_TAG);
 
 fprintf('All figures generated.  %s written.\n', blobSummaryName);
 
@@ -4015,104 +4200,6 @@ if RUN.STAGE3, kd3_main(S3); end
 kd3_style_undo_hint();
 
 % ====================== Local functions (end of file) ======================
-
-function [nKept, fig, nTot, spacing] = zoom_probe_figure(figNo, figName, frameImg, win, ZOOM, ...
-                                   dp_hist, row0, Tau, H, W, t0, Nw, ...
-                                   dot_cmap, dot_band_labels, titleExtra)
-% Fixed-lattice probe map over one zoom window.
-%
-% Probes sit on a regular lattice inside the window -- the same
-% screen positions every cycle and every run. S is measured exactly at each
-% probe (backward integration to the initial condition, then the forward
-% monodromy, via the same S_at_final_positions the S-field lattice uses), so
-% nothing here is read off an interpolated field.
-%
-% A probe is drawn only if dot_band_index puts it in a band, i.e. only if
-% S <= 3.0. Everything above that, and any non-finite S, is simply absent --
-% which is the point: what remains is the set meeting the criterion.
-
-r0 = win(1); c0 = win(2); hgt = win(3); wid = win(4);
-
-% optional 5th column: this window's own probe spacing
-if numel(win) >= 5 && isfinite(win(5)) && win(5) >= 1
-    spacing = round(win(5));
-else
-    spacing = ZOOM.SPACING;
-end
-
-% ---- clamp the window into the frame: show the area picked, do not wrap ----
-% A window running past the edge used to wrap on the torus, which pasted the
-% far side of the frame onto the near side. Asking for 1980x1980 on a
-% 1920x1920 frame put rows 1921-2740 back at rows 1-820, so the bottom of the
-% picture appeared sliced off and stacked on top. The window is a plain
-% rectangle of the frame now: the requested size is capped at the frame, and
-% the origin is pulled back so the whole extent fits inside it.
-r0o = r0; c0o = c0; hgto = hgt; wido = wid;
-hgt = max(1, min(hgt, H));
-wid = max(1, min(wid, W));
-r0  = max(1, min(r0, H - hgt + 1));
-c0  = max(1, min(c0, W - wid + 1));
-if any([r0o c0o hgto wido] ~= [r0 c0 hgt wid])
-    warning(['zoom window [%d %d %d %d] does not fit in the %dx%d frame; ' ...
-             'using [%d %d %d %d].'], ...
-            r0o, c0o, hgto, wido, H, W, r0, c0, hgt, wid);
-end
-
-ry = r0 : spacing : (r0 + hgt - 1);
-cx = c0 : spacing : (c0 + wid - 1);
-[CX, RY] = meshgrid(cx, ry);
-
-% 1-based display coords -> 0-based dynamics coords. The clamp above puts
-% these in [0, H-1] and [0, W-1] already, so no wrapping is needed.
-S = S_at_final_positions(RY(:)-1, CX(:)-1, t0, Nw, dp_hist, Tau, row0);
-
-band  = dot_band_index(S);
-nKept = nnz(band > 0);
-nTot  = numel(S);
-
-% window-local coordinates, so the axes read 1..wid and 1..hgt
-xloc = CX(:) - c0 + 1;
-yloc = RY(:) - r0 + 1;
-
-fig = figure(figNo); clf;
-set(fig, 'Color','w', 'Position',[80 60 950 950], 'Name', figName);
-
-if ZOOM.SHOW_IMAGE && ~isempty(frameImg)
-    imshow(frameImg(r0:r0+hgt-1, c0:c0+wid-1, :), []);
-    hold on;
-else
-    hold on;
-    axis ij image;
-    xlim([0.5, wid+0.5]);  ylim([0.5, hgt+0.5]);
-    set(gca, 'Color', [0.12 0.12 0.12]);
-end
-
-hLeg = gobjects(0);  lblLeg = {};
-for b = 1:size(dot_cmap,1)
-    sel = (band == b);
-    if any(sel)
-        h = plot(xloc(sel), yloc(sel), '.', ...
-                 'MarkerSize', ZOOM.MARKER, 'Color', dot_cmap(b,:));
-        hLeg(end+1)   = h;                          %#ok<AGROW>
-        lblLeg{end+1} = sprintf('%s  (n=%d)', ...
-                                dot_band_labels{b}, nnz(sel));  %#ok<AGROW>
-    end
-end
-
-axis image off;
-if ~isempty(hLeg)
-    legend(hLeg, lblLeg, 'Location','eastoutside', 'FontSize', 9, ...
-           'TextColor', [0 0 0]);
-end
-
-% two lines: a single line of this gets clipped by the figure toolbar
-title({sprintf('%s  |  rows %d-%d, cols %d-%d  (%d x %d px)', ...
-               titleExtra, r0, r0+hgt-1, c0, c0+wid-1, hgt, wid), ...
-       sprintf('probe spacing %d px  |  %d of %d probes in band', ...
-               spacing, nKept, numel(S))}, 'FontSize', 10);
-hold off;
-drawnow;
-end
 
 function [xi_r, xi_x, xi_y, R2fit] = coherence_length(Sc, mask, step, maxLagPx)
 % Coherence length of log S: the separation at which the spatial
@@ -4677,9 +4764,8 @@ function [S, Sprev, M4] = S_at_final_positions(y, x, t0, Nw, dp_hist, Tau, row0)
 % BACKWARD Nw steps to its initial condition, then run the forward monodromy
 % along that orbit. Vectorised over a column of points.
 %
-% Shared by the S-field lattice sweep and the zoom probe grids so that both
-% measure S the same way -- exactly, at the point asked for, with nothing
-% interpolated from a field.
+% Used by the S-field lattice sweep: S measured exactly, at the point asked
+% for, with nothing interpolated from a field.
 T = numel(dp_hist);
 y = double(y(:)); x = double(x(:));
 
@@ -5991,6 +6077,7 @@ if x < 0.08*W, a = 'left'; elseif x > 0.92*W, a = 'right'; else, a = 'center'; e
 end
 
 function bandfig_fig_stacked(bf, A, P, tag, folder, lowOnly, thr)
+if ischar(thr), thrTxt = thr; else, thrTxt = sprintf('%g', thr); end   % a number, or the rule's name
 % Figure C: amount(x, N) of each band, every cycle stacked, cycle 0 at the bottom.
 C = size(A, 1) - 1;
 clim = P.MAP_CLIM;
@@ -6010,7 +6097,7 @@ for k = 1:3
 end
 if lowOnly
     bandfig_suptitle(f, sprintf(['%s kicks: amount of each band in each %d-px strip, every cycle stacked ' ...
-                     '(cycle 0 at the bottom) - only the low-stretch material (S <= %g)'], tag, P.BIN, thr));
+                     '(cycle 0 at the bottom) - only the low-stretch material (S <= %s)'], tag, P.BIN, thrTxt));
     fn = sprintf('bands_stacked_low_stretch_%s_cycles000-%03d.png', tag, C);
 else
     bandfig_suptitle(f, sprintf(['%s kicks: amount of each band in each %d-px strip, every cycle stacked ' ...
@@ -6143,7 +6230,9 @@ for m = 1:2
     if strcmp(modes{m}, mode)
         mp{m} = struct('fine', bf.fine, 'xc', bf.xc, 'NSUB', P.NSUB, 'cusps', {bf.cusps});
     else
-        fn = ['full_cycle_data_' modes{m} '.mat'];
+        sfx = '';                                   % '' or '_Sdrift' (S_RULE)
+        if isfield(P, 'FILE_SFX'), sfx = P.FILE_SFX; end
+        fn = ['full_cycle_data_' modes{m} sfx '.mat'];
         if exist(fn, 'file') == 2
             try
                 t_ = load(fn, 'bandfig_maps');
@@ -7914,6 +8003,11 @@ end
 if isfield(S3, 'A10_ONLY') && S3.A10_ONLY   % A10 alone (growth laws): ln S from runs/*.mat where possible
     R = kd3_a10_only(S3);
     fprintf('Stage 3 A10 finished in %.1f min.\n', toc(tAll) / 60);
+    return;
+end
+if isfield(S3, 'A11_ONLY') && S3.A11_ONLY   % A11 alone (S* against birth time): from runs/*.mat only
+    R = kd3_a11_only(S3);
+    fprintf('Stage 3 A11 finished in %.1f min.\n', toc(tAll) / 60);
     return;
 end
 if S3.CHECK_RUN
@@ -14128,6 +14222,1126 @@ T.head = {'definition', 'window from', 'window to', 'u from', 'u to', 'caustics'
 T.rows = rows;
 end
 
+% ===================== A11: does the branch-formation stretch S* move with birth time? =====================
+% CLAUDE_CODE_A11_PROMPT_1.md. Status: untested; only static checks were run.
+% A caustic record (kd3_caustics, the unit P7 uses) at time t with stretch S is "in a branch" when
+% kd3_a3_hit says so for a definition. Per birth window j (a < t <= b) and definition:
+%     P = f_j + (h_j - f_j) / (1 + exp(k (ln S - s0 - gamma ln S_drift(t))))
+% H_raw: gamma = 0 (S* fixed in raw S); H_drift: gamma = 1 (S* grows like S_drift(t)). Every window
+% has its own floor f_j and plateau h_j; only k and (s0, gamma) are shared. Also fitted: gamma = 0,
+% gamma = 1, linear-t (ln S* = s0 + eta t / 10) and per-window (one s*_j per window, shared k).
+% Uncertainty comes only from the seeds: seed bootstrap (S3.A11_BOOT resamples of the seed list with
+% replacement; a seed drawn twice counts twice) and leave-one-seed-out. Log-likelihood differences
+% are descriptive. Primary result: annealed, S3.A11_PRIMARY (band_thr20_w4), gamma with its
+% seed-bootstrap 95% interval; everything else is secondary and reported in full.
+% Optimiser. fminsearch alone, in 11-13 dimensions, from 6 starts, for 5 fits of every definition
+% plus 2 x 2000 bootstrap refits, would take days on a few million caustic records. So each start
+% runs a Levenberg-Marquardt (Fisher-scoring) ascent on the prompt's parametrisation (f_j =
+% logistic(a_j), h_j = f_j + (1 - f_j) logistic(b_j), k = exp(c)); the best start is kept and, for
+% the fits S3.A11_POLISH names, polished with fminsearch (MaxFunEvals = MaxIter = 2e4, TolX 1e-6);
+% the polish gain is a check (A11-optimiser). Bootstrap and leave-one-seed-out refits start from the
+% full-data optimum (the grid of starts only if that fails). With 5 seeds a resample is one of 126
+% multisets of seeds; each distinct multiset is fitted once and its fit reused for every draw.
+% Fit cells: caustics of one seed and one record moment whose ln S agree to S3.A11_LNS_ROUND are
+% fitted together as a binomial count (0.01: at most 0.005 in ln S); S3.A11_LNS_ROUND = 0 fits every
+% caustic on its own. The binned table and the alignment score use every caustic's own ln S.
+
+function S3 = kd3_a11_defaults(S3)
+% the A11 settings, with these defaults when the settings block predates them
+d = struct('A11_ONLY', false, 'A11_MODES', {{'annealed', 'quenched'}}, 'A11_SEEDS', S3.SEEDS, ...
+           'A11_WINDOWS', [4 8; 8 12; 12 16; 16 20], 'A11_PRIMARY', 'band_thr20_w4', 'A11_DEFS', 'all', ...
+           'A11_BIN', 0.75, 'A11_MIN_BIN', 40, 'A11_BOOT', 2000, 'A11_BOOT_RNG', 11, ...
+           'A11_LNS_ROUND', 0.01, 'A11_POLISH', 'primary');
+f = fieldnames(d);
+for i = 1:numel(f)
+    if ~isfield(S3, f{i}), S3.(f{i}) = d.(f{i}); end
+end
+end
+
+function kd3_a11_validate(S3)
+% A11 settings that would make the analysis meaningless stop the run here. The windows against
+% Cf - MINLIFE - 1 are checked once the run files are read (kd3_a11_windows).
+if ~iscell(S3.A11_MODES) || isempty(S3.A11_MODES)
+    error('Stage 3: S3.A11_MODES must be a non-empty cell array, e.g. {''annealed'', ''quenched''}.');
+end
+for i = 1:numel(S3.A11_MODES)
+    if ~any(strcmp(S3.A11_MODES{i}, {'annealed', 'quenched', 'cosine'}))
+        error('Stage 3: S3.A11_MODES may hold only ''annealed'', ''quenched'' and ''cosine''.');
+    end
+end
+if isempty(S3.A11_SEEDS), error('Stage 3: S3.A11_SEEDS is empty.'); end
+W = S3.A11_WINDOWS;
+if ~isnumeric(W) || size(W, 2) ~= 2 || size(W, 1) < 2
+    error('Stage 3: S3.A11_WINDOWS must be an n x 2 matrix [from to] with at least 2 rows.');
+end
+if any(W(:, 2) <= W(:, 1)), error('Stage 3: every row of S3.A11_WINDOWS needs from < to.'); end
+if any(diff(W(:, 1)) <= 0) || any(W(2:end, 1) < W(1:end - 1, 2))
+    error('Stage 3: S3.A11_WINDOWS must be increasing and must not overlap.');
+end
+if ~(S3.A11_BIN > 0), error('Stage 3: S3.A11_BIN must be positive.'); end
+if ~(S3.A11_MIN_BIN >= 1), error('Stage 3: S3.A11_MIN_BIN must be at least 1.'); end
+if ~(S3.A11_BOOT >= 1) || S3.A11_BOOT ~= round(S3.A11_BOOT)
+    error('Stage 3: S3.A11_BOOT must be a whole number >= 1.');
+end
+if ~(S3.A11_LNS_ROUND >= 0), error('Stage 3: S3.A11_LNS_ROUND must be >= 0 (0 = no grouping).'); end
+if ~ischar(S3.A11_POLISH) || ~any(strcmp(S3.A11_POLISH, {'primary', 'all', 'none'}))
+    error('Stage 3: S3.A11_POLISH must be ''primary'', ''all'' or ''none''.');
+end
+if ~ischar(S3.A11_PRIMARY) || isempty(S3.A11_PRIMARY), error('Stage 3: S3.A11_PRIMARY must be a definition key.'); end
+AD = kd3_a3_defs(S3);
+j = find(strcmp({AD.key}, S3.A11_PRIMARY), 1);
+if isempty(j) || ~strcmp(AD(j).kind, 'region') || ~any(strcmp(AD(j).src, {'band', 'line'}))
+    error(['Stage 3: S3.A11_PRIMARY = ''%s'' is not a band_thrXX_wY or line_thrXX_wY definition of these ' ...
+           'S3.THRESHOLDS / WIDTHS.'], S3.A11_PRIMARY);
+end
+if ~(ischar(S3.A11_DEFS) && strcmpi(S3.A11_DEFS, 'all')) && ~iscellstr(S3.A11_DEFS)
+    error('Stage 3: S3.A11_DEFS must be ''all'' or a cell array of definition keys.');
+end
+end
+
+function [W, drop, lim] = kd3_a11_windows(S3, Cf)
+% the windows A11 uses: inside [1, Cf - MINLIFE - 1]; a branch born later cannot last MINLIFE
+% cycles before its map ends at Cf. The rest are dropped with a note.
+lim = Cf - S3.MINLIFE - 1;
+W0 = S3.A11_WINDOWS;
+keep = W0(:, 1) >= 1 & W0(:, 2) <= lim + 1e-9;
+W = W0(keep, :);  drop = W0(~keep, :);
+for i = 1:size(drop, 1)
+    fprintf('    A11: window %g-%g dropped (windows must lie inside [1, Cf - MINLIFE - 1] = [1, %g]).\n', ...
+            drop(i, 1), drop(i, 2), lim);
+end
+if size(W, 1) < 2
+    error(['Stage 3: A11 needs at least 2 windows inside [1, %g] (Cf = %g, S3.MINLIFE = %g); ' ...
+           'S3.A11_WINDOWS leaves %d.'], lim, Cf, S3.MINLIFE, size(W, 1));
+end
+end
+
+function keys = kd3_a11_keys(S3)
+% the definitions A11 fits, primary first. 'all' = every region definition of the thick band and
+% of the single line (band_thrXX_wY, line_thrXX_wY); peak definitions need the amount maps, which
+% the run-file route of kd3_a10_branch_seed does not load.
+if ischar(S3.A11_DEFS) && strcmpi(S3.A11_DEFS, 'all')
+    AD = kd3_a3_defs(S3);
+    keep = strcmp({AD.kind}, 'region') & ismember({AD.src}, {'band', 'line'});
+    keys = {AD(keep).key};
+else
+    keys = cellstr(S3.A11_DEFS);
+    keys = keys(:).';
+end
+keys = [{S3.A11_PRIMARY}, keys(~strcmp(keys, S3.A11_PRIMARY))];
+end
+
+% ------------------------------------------------------------------------- loading (run files only)
+function L = kd3_a11_load_seed(fn, S3, want)
+% one run file, read as kd3_a10_branch_seed reads it (ex, br, Cf, nsub; kd3_br_double,
+% kd3_caustics, kd3_a3_hit), for every definition in want: each caustic record's continuous t,
+% ln S and hit. No simulation, no new kicks.
+L = struct('why', '', 'keys', {{}}, 'missing', {{}}, 'Cf', NaN, 'nsub', NaN, 't', [], 'lnS', [], ...
+           'hit', false(0, 0));
+if ~isfile(fn), L.why = 'no run file';  return; end
+v = whos('-file', fn);  v = {v.name};
+if ~all(ismember({'ex', 'br', 'Cf', 'nsub'}, v))
+    L.why = 'the run file holds no A3 data (ex, br, Cf, nsub)';
+    return;
+end
+[D, keys, miss] = kd3_defs_by_key(S3, want);
+if ~isempty(D)
+    rg = strcmp({D.kind}, 'region');
+    miss = [miss, keys(~rg)];  D = D(rg);  keys = keys(rg);
+end
+if isempty(D), L.why = 'none of the wanted definitions exists with these S3 settings';  return; end
+Lf = load(fn, 'ex', 'br', 'Cf', 'nsub');
+sim = struct('Cf', double(Lf.Cf), 'nsub', double(Lf.nsub));
+if sim.nsub ~= S3.NSUB || ~isequal(size(Lf.br.band), [numel(S3.THRESHOLDS) numel(S3.WIDTHS) 3])
+    L.why = 'the run file was made with other S3.NSUB / THRESHOLDS / WIDTHS';
+    return;
+end
+isLine = strcmp({D.src}, 'line');
+if any(isLine) && ~isfield(Lf.br, 'line')               % older run file: band definitions only
+    miss = [miss, keys(isLine)];  D = D(~isLine);  keys = keys(~isLine);
+    if isempty(D), L.why = 'the run file holds no branch maps for these definitions';  return; end
+end
+sim.br = kd3_br_double(Lf.br, sim.nsub);
+sim.ex = Lf.ex;
+for k = 1:numel(sim.ex), sim.ex(k).rec = double(sim.ex(k).rec); end
+clear Lf
+cs = kd3_caustics(sim, sim.Cf);
+L.Cf = sim.Cf;  L.nsub = sim.nsub;  L.keys = keys;  L.missing = miss;
+L.t = cs.t(:);  L.lnS = cs.lnS(:);
+L.hit = false(numel(cs.t), numel(D));
+for di = 1:numel(D)
+    L.hit(:, di) = kd3_a3_hit(sim, S3, D(di), cs);
+end
+end
+
+function M = kd3_a11_load_mode(mode, rd, S3, want)
+% every seed of one mode: caustic records (t <= Cf) of all seeds stacked, the seed index of each,
+% and hit for the definitions present in every seed's file (order of want)
+M = struct('mode', mode, 'why', '', 'seeds', [], 'keys', {{}}, 'missing', {{}}, 'Cf', NaN, 'nsub', NaN, ...
+           't', [], 'lnS', [], 'sid', [], 'hit', false(0, 0), 'skipped', {{}});
+P = {};  sd = [];
+for seed = S3.A11_SEEDS(:).'
+    fn = fullfile(rd, sprintf('%s_seed%d.mat', mode, seed));
+    t1 = tic;
+    L = kd3_a11_load_seed(fn, S3, want);
+    if ~isempty(L.why)
+        fprintf('    A11 %s seed %d: skipped (%s).\n', mode, seed, L.why);
+        M.skipped{end + 1} = sprintf('seed %d: %s', seed, L.why);
+        continue;
+    end
+    fprintf('    A11 %s seed %d: %s caustic records (t <= %g), %d definitions, %.1f s\n', ...
+            mode, seed, kd3_big(numel(L.t)), L.Cf, numel(L.keys), toc(t1));
+    P{end + 1} = L; %#ok<AGROW>
+    sd(end + 1) = seed; %#ok<AGROW>
+end
+if isempty(P), M.why = 'no run file with A3 data for any seed';  return; end
+ks = want;
+for i = 1:numel(P), ks = ks(ismember(ks, P{i}.keys)); end
+M.missing = want(~ismember(want, ks));
+if isempty(ks), M.why = 'no definition is present in every run file';  return; end
+Cfs = cellfun(@(L) L.Cf, P);
+M.Cf = min(Cfs);  M.nsub = P{1}.nsub;
+if any(Cfs ~= M.Cf)
+    fprintf('    A11 %s: the run files differ in Cf; every seed is cut at the smallest, %g.\n', mode, M.Cf);
+end
+use = @(L) L.t <= M.Cf + 1e-9 & isfinite(L.t) & isfinite(L.lnS);
+n = cellfun(@(L) nnz(use(L)), P);
+nbad = sum(cellfun(@(L) nnz(L.t <= M.Cf + 1e-9 & ~(isfinite(L.t) & isfinite(L.lnS))), P));
+if nbad > 0, fprintf('    A11 %s: %d caustic records with a non-finite t or ln S left out.\n', mode, nbad); end
+M.t = zeros(sum(n), 1);  M.lnS = M.t;  M.sid = zeros(sum(n), 1);  M.hit = false(sum(n), numel(ks));
+o = 0;
+for i = 1:numel(P)
+    m = use(P{i});
+    r = o + (1:n(i));
+    [~, ic] = ismember(ks, P{i}.keys);
+    M.t(r) = P{i}.t(m);  M.lnS(r) = P{i}.lnS(m);  M.sid(r) = i;  M.hit(r, :) = P{i}.hit(m, ic);
+    o = o + n(i);
+    P{i} = [];
+end
+M.keys = ks;  M.seeds = sd;
+end
+
+% ------------------------------------------------------------------------- the A11-only path
+function R = kd3_a11_only(S3)
+% S3.A11_ONLY = true: per mode in A11_MODES, the run files of A11_SEEDS (modes without run files are
+% skipped with a note); per definition the five fits, the seed bootstrap and leave-one-seed-out, the
+% alignment scores; R.m.<mode>.a11 added to stage3_results.mat (or a minimal one), the A11 checks
+% appended, A11_fits.csv and A11_table.csv written, only the A11 figures drawn.
+S3 = kd3_a11_defaults(S3);
+kd3_a11_validate(S3);
+if ~isfolder(S3.FOLDER), mkdir(S3.FOLDER); end
+wst = warning;                       % Fisher information near singular at a boundary (f -> 0, h -> 1)
+warning('off', 'MATLAB:nearlySingularMatrix');  warning('off', 'MATLAB:singularMatrix');
+warning('off', 'MATLAB:illConditionedMatrix');
+cln = onCleanup(@() warning(wst)); %#ok<NASGU>
+ph = S3.PHYS;
+rd = fullfile(S3.FOLDER, 'runs');
+rfile = fullfile(S3.FOLDER, 'stage3_results.mat');
+want = kd3_a11_keys(S3);
+fprintf(['A11 (does S* move with birth time?): %s; seeds %s; windows %s; primary %s; %d definitions; ' ...
+         '%d bootstrap resamples (rng %d).\n'], strjoin(S3.A11_MODES, ', '), mat2str(S3.A11_SEEDS), ...
+        mat2str(S3.A11_WINDOWS), S3.A11_PRIMARY, numel(want), S3.A11_BOOT, S3.A11_BOOT_RNG);
+Z = struct('route', struct('why', 'needs annealed seed 0 with a run file holding band_thr20_w4', ...
+                           'expected', NaN(1, 4), 'got', NaN(1, 4)), ...
+           'syn', NaN(1, 2), 'syn_why', 'needs annealed seed 0 in S3.A11_MODES and S3.A11_SEEDS', ...
+           'drop', zeros(0, 2), 'lim', NaN, 'Wmax', NaN, 'notes', {{}});
+A = struct();
+for mi = 1:numel(S3.A11_MODES)
+    mode = S3.A11_MODES{mi};
+    fprintf('\n--- A11 %s ---\n', mode);
+    M = kd3_a11_load_mode(mode, rd, S3, want);
+    if isempty(M.seeds)
+        fprintf('A11 %s: skipped (%s).\n', mode, M.why);
+        Z.notes{end + 1} = sprintf('%s skipped: %s', mode, M.why);
+        continue;
+    end
+    if ~any(strcmp(M.keys, S3.A11_PRIMARY))
+        error('Stage 3: A11 %s: the primary definition %s is not in the run files (S3.A11_PRIMARY).', ...
+              mode, S3.A11_PRIMARY);
+    end
+    [W, drop, lim] = kd3_a11_windows(S3, M.Cf);
+    Z.drop = unique([Z.drop; drop], 'rows');
+    Z.lim = min([Z.lim, lim], [], 'omitnan');  Z.Wmax = max([Z.Wmax, W(end, 2)], [], 'omitnan');
+    if strcmp(mode, 'annealed') && any(M.seeds == 0) && any(strcmp(M.keys, 'band_thr20_w4'))
+        Z.route = kd3_a11_route(M, fullfile(rd, 'annealed_seed0.mat'), S3, ph);
+    end
+    if strcmp(mode, 'annealed') && any(M.seeds == 0)
+        Z.syn = kd3_a11_synthetic(M, W, S3, ph);
+        Z.syn_why = '';
+        fprintf('  A11-synthetic: recovered gamma %.3f (truth 0) and %.3f (truth 1)\n', Z.syn(1), Z.syn(2));
+    end
+    A.(mode) = kd3_a11_mode(M, W, S3, ph);
+    clear M
+end
+if isempty(fieldnames(A))
+    error('Stage 3: A11 found no run files with A3 data in %s for %s.', rd, strjoin(S3.A11_MODES, ', '));
+end
+kd3_a11_print(A, S3);
+% results file: the loaded one, or a minimal one
+minimal = ~isfile(rfile);
+if ~minimal
+    L = load(rfile, 'R');  R = L.R;  clear L
+    fprintf('\nA11 added to %s (results saved %s).\n', rfile, R.info.saved);
+else
+    s3 = S3;  s3.PHYS = rmfield(s3.PHYS, 'cf_x');
+    R = struct('info', struct('S3', s3, 'saved', '', 'modes', {{}}), 'primary', '', 'm', struct());
+    fprintf('\nA11: %s not found, so a minimal one holding only A11 is written.\n', rfile);
+end
+if ~isfield(R, 'm'), R.m = struct(); end
+if ~isfield(R.info, 'modes'), R.info.modes = {}; end
+md = fieldnames(A).';
+for mi = 1:numel(md)
+    mode = md{mi};
+    if ~isfield(R.m, mode)
+        R.m.(mode) = struct('mode', mode, 'seeds', A.(mode).seeds, 'C', A.(mode).Cf);
+        R.info.modes{end + 1} = mode;
+    end
+    R.m.(mode).a11 = A.(mode);
+end
+if isempty(R.primary), R.primary = R.info.modes{1}; end
+R.info.a11_checks_input = Z;
+K = kd3_checks_empty();
+if isfield(R, 'checks') && ~isempty(R.checks)
+    K = R.checks(~strcmp({R.checks.source}, 'A11'));     % earlier A11 rows are replaced
+end
+R.checks = kd3_a11_checks(K, R, S3, Z);
+R.info.saved_a11 = datestr(now, 'yyyy-mm-dd HH:MM'); %#ok<TNOW1,DATST>
+if minimal, R.info.saved = R.info.saved_a11; end
+save(rfile, 'R', '-v7.3');
+d = dir(rfile);
+fprintf('Results: %s (%.1f MB).\n', rfile, d.bytes / 2^20);
+kd3_print_checks(R.checks);
+kd3_write_checks(R.checks, fullfile(S3.FOLDER, 'checks_stage3.csv'));
+kd3_a11_tables(R, S3);
+kd3_a11_figures(R, S3);
+if minimal
+    fprintf('stage3_results.mat holds only A11; the A11 figures are drawn only by S3.A11_ONLY.\n');
+end
+end
+
+function r = kd3_a11_route(M, fn, S3, ph)
+% A11-route: kd3_a10_branch_seed on the same run file (windows 12-18 and 18-24, 0 <= ln S < 10)
+% against the A11 data of that seed: caustic counts and hits of band_thr20_w4 must be equal
+r = struct('why', '', 'expected', NaN(1, 4), 'got', NaN(1, 4));
+f = kd3_a10_branch_seed(fn, S3, ph);
+d1 = find(strcmp(f.keys, 'band_thr20_w4'), 1);
+if ~isempty(f.why), r.why = ['kd3_a10_branch_seed: ' f.why];  return; end
+if isempty(d1), r.why = 'kd3_a10_branch_seed has no band_thr20_w4';  return; end
+r.expected = [sum(f.nl(1, :)), sum(f.nl(2, :)), sum(f.hl(d1, 1, :)), sum(f.hl(d1, 2, :))];
+s0 = M.sid == find(M.seeds == 0, 1);
+hd = M.hit(:, strcmp(M.keys, 'band_thr20_w4'));
+in = s0 & M.lnS >= 0 & M.lnS < 10;
+w1 = in & M.t > f.W(1, 1) & M.t <= f.W(1, 2);
+w2 = in & M.t > f.W(2, 1) & M.t <= f.W(2, 2);
+r.got = [nnz(w1), nnz(w2), nnz(w1 & hd), nnz(w2 & hd)];
+fprintf('  A11-route (annealed seed 0, band_thr20_w4, 12-18 / 18-24): kd3_a10_branch_seed %s, A11 %s\n', ...
+        mat2str(r.expected), mat2str(r.got));
+end
+
+% ------------------------------------------------------------------------- data for the fits
+function Cc = kd3_a11_cells(M, W, S3, ph)
+% fit cells: the caustics inside the windows, grouped by seed, record moment and ln S rounded to
+% S3.A11_LNS_ROUND (0: every caustic its own cell). in: the caustics used; ic: their cell.
+nW = size(W, 1);
+j = zeros(numel(M.t), 1);
+for q = 1:nW, j(M.t > W(q, 1) & M.t <= W(q, 2)) = q; end
+in = find(j > 0);
+mo = round(M.t(in) * M.nsub);
+if S3.A11_LNS_ROUND > 0
+    lb = round(M.lnS(in) / S3.A11_LNS_ROUND);
+    [~, ~, ic] = unique([M.sid(in), mo, lb], 'rows');
+else
+    ic = (1:numel(in)).';
+end
+nc = max([ic; 0]);
+Cc = struct('in', in, 'ic', ic, 'nW', nW, 'ncaus', numel(in));
+Cc.n = accumarray(ic, 1, [nc 1]);
+Cc.x = accumarray(ic, M.lnS(in), [nc 1]) ./ max(Cc.n, 1);
+Cc.t = accumarray(ic, M.t(in), [nc 1]) ./ max(Cc.n, 1);         % one record moment per cell: its t
+Cc.z = log(kd3_a10_sdrift(Cc.t, ph.Tau));
+Cc.tt = Cc.t / 10;
+Cc.j = accumarray(ic, j(in), [nc 1], @max);
+Cc.sid = accumarray(ic, M.sid(in), [nc 1], @max);
+Cc.zmid = log(kd3_a10_sdrift(mean(W, 2), ph.Tau));
+Cc.nj = accumarray(j(in), 1, [nW 1]);                                    % caustics per window
+Cc.njs = accumarray([j(in), M.sid(in)], 1, [nW numel(M.seeds)]);        % ... and per seed
+end
+
+function D = kd3_a11_data(Cc, y)
+D = struct('x', Cc.x, 'z', Cc.z, 'tt', Cc.tt, 'j', Cc.j, 'sid', Cc.sid, 'n', Cc.n, 'y', y, ...
+           'nW', Cc.nW, 'zmid', Cc.zmid);
+end
+
+function B = kd3_a11_bins(M, Cc, S3, ph)
+% counts and hits per seed, window and bin of width A11_BIN, from every caustic's own ln S (no
+% grouping), on the raw ln S axis and on u = ln S - ln S_drift(t); bin k covers [k, k + 1) A11_BIN
+in = Cc.in;  j = Cc.j(Cc.ic);  s = M.sid(in);
+ns = numel(M.seeds);  nW = Cc.nW;  nd = numel(M.keys);
+x = M.lnS(in);  u = x - log(kd3_a10_sdrift(M.t(in), ph.Tau));
+B = struct('bin', S3.A11_BIN);
+axn = {'raw', 'u'};  vals = {x, u};
+for a = 1:2
+    k = floor(vals{a} / S3.A11_BIN);
+    k0 = min(k);  nb = max(k) - k0 + 1;
+    sub = [s, j, k - k0 + 1];
+    N = accumarray(sub, 1, [ns nW nb]);
+    H = zeros(ns, nW, nb, nd);
+    for di = 1:nd
+        H(:, :, :, di) = accumarray(sub, double(M.hit(in, di)), [ns nW nb]);
+    end
+    B.(axn{a}) = struct('lo', (k0:k0 + nb - 1) * S3.A11_BIN, 'N', N, 'H', H);
+end
+end
+
+% ------------------------------------------------------------------------- one mode
+function o = kd3_a11_mode(M, W, S3, ph)
+% every definition of one mode: fits, bootstrap, leave-one-seed-out, alignment scores
+nW = size(W, 1);  ns = numel(M.seeds);  nd = numel(M.keys);
+Cc = kd3_a11_cells(M, W, S3, ph);
+if Cc.ncaus == 0, error('Stage 3: A11 %s: no caustic record lies in any window.', M.mode); end
+o = struct('mode', M.mode, 'seeds', M.seeds, 'keys', {M.keys}, 'missing', {M.missing}, ...
+           'primary', S3.A11_PRIMARY, 'W', W, 'Cf', M.Cf, 'mid', mean(W, 2).', 'nj', Cc.nj.', ...
+           'njs', Cc.njs, 'ncaus', Cc.ncaus, 'ncells', numel(Cc.n), 'lns_round', S3.A11_LNS_ROUND, ...
+           'boot', S3.A11_BOOT, 'boot_rng', S3.A11_BOOT_RNG, 'skipped', {M.skipped});
+zc = log(kd3_a10_sdrift(M.t(Cc.in), ph.Tau));
+o.zbar = (accumarray(Cc.j(Cc.ic), zc, [nW 1]) ./ max(Cc.nj, 1)).';      % mean ln S_drift per window
+o.bins = kd3_a11_bins(M, Cc, S3, ph);
+% the resamples: rng(A11_BOOT_RNG) here, so every definition of the mode sees the same draws
+rng(S3.A11_BOOT_RNG, 'twister');
+dr = randi(ns, ns, S3.A11_BOOT);
+cnt = zeros(S3.A11_BOOT, ns);
+for b = 1:S3.A11_BOOT, cnt(b, :) = accumarray(dr(:, b), 1, [ns 1]).'; end
+[U, ~, iu] = unique(cnt, 'rows');
+o.n_multisets = size(U, 1);
+fprintf(['  A11 %s: %s caustic records in %d windows (%s fit cells), %s; %d resamples = %d distinct ' ...
+         'seed multisets\n'], M.mode, kd3_big(Cc.ncaus), nW, kd3_big(numel(Cc.n)), kd3_seeds_text(M.seeds), ...
+        S3.A11_BOOT, size(U, 1));
+if ns < 2, fprintf('  A11 %s: one seed only, so the bootstrap has no spread and there is no leave-one-out.\n', M.mode); end
+o.d = cell(1, nd);
+for di = 1:nd
+    t1 = tic;
+    y = accumarray(Cc.ic, double(M.hit(Cc.in, di)), [numel(Cc.n) 1]);
+    D = kd3_a11_data(Cc, y);
+    pol = strcmp(S3.A11_POLISH, 'all') || (strcmp(S3.A11_POLISH, 'primary') && strcmp(M.keys{di}, S3.A11_PRIMARY));
+    r = kd3_a11_def(D, o.bins, di, U, iu, S3, pol);
+    r.key = M.keys{di};
+    r.nhit = sum(y);
+    o.d{di} = r;
+    fprintf('    %-16s gamma %6.2f [%6.2f, %6.2f]  dlogL raw %8.1f drift %8.1f  score raw %.4f u %.4f  (%.0f s)\n', ...
+            M.keys{di}, r.fit.free.gamma, r.gamma_ci(1), r.gamma_ci(2), r.dLL_raw, r.dLL_drift, ...
+            r.score_raw, r.score_u, toc(t1));
+end
+end
+
+function r = kd3_a11_def(D, B, di, U, iu, S3, pol)
+% one mode and definition: free, raw, drift, linear-t and per-window fits on all seeds; the seed
+% bootstrap of free and per-window (each distinct multiset U once, mapped back to the draws by iu);
+% leave-one-seed-out gamma; the alignment scores
+ns = size(U, 2);  nW = D.nW;
+kinds = {'free', 'raw', 'drift', 'lint', 'pw'};
+w1 = ones(1, ns);
+F = struct();
+for q = 1:numel(kinds)
+    F.(kinds{q}) = kd3_a11_fit(D, w1, kinds{q}, [], pol);
+end
+r = struct('fit', F);
+% descriptive only: caustics of one seed are not independent, so no p-values from these
+r.dLL_raw = F.raw.LL - F.free.LL;  r.dLL_drift = F.drift.LL - F.free.LL;  r.dLL_lint = F.lint.LL - F.free.LL;
+[r.score_raw, r.score_u, r.score_nbins] = kd3_a11_score(B, w1, F.pw.f, F.pw.h, S3.A11_MIN_BIN, di);
+nu = size(U, 1);
+gU = NaN(nu, 1);  sU = NaN(nu, nW);  scU = NaN(nu, 2);  okF = false(nu, 1);  okP = false(nu, 1);
+for b = 1:nu
+    fb = kd3_a11_fit(D, U(b, :), 'free', F.free.th, false);
+    pb = kd3_a11_fit(D, U(b, :), 'pw', F.pw.th, false);
+    okF(b) = fb.ok;  okP(b) = pb.ok;
+    if fb.ok, gU(b) = fb.gamma; end
+    if pb.ok
+        sU(b, :) = pb.sstar;
+        [scU(b, 1), scU(b, 2)] = kd3_a11_score(B, U(b, :), pb.f, pb.h, S3.A11_MIN_BIN, di);
+    end
+end
+r.boot_gamma = gU(iu);  r.boot_sstar = sU(iu, :);  r.boot_score = scU(iu, :);
+r.boot_fail_free = mean(~okF(iu));  r.boot_fail_pw = mean(~okP(iu));
+r.gamma_ci = kd3_quantile(r.boot_gamma, [0.025 0.975]);
+r.sstar_ci = NaN(2, nW);
+for j = 1:nW, r.sstar_ci(:, j) = kd3_quantile(r.boot_sstar(:, j), [0.025; 0.975]); end
+r.score_raw_ci = kd3_quantile(r.boot_score(:, 1), [0.025 0.975]);
+r.score_u_ci = kd3_quantile(r.boot_score(:, 2), [0.025 0.975]);
+% the two scores share every resample, so their difference has its own (paired) interval;
+% H_raw predicts u - raw > 0, H_drift u - raw < 0
+r.score_diff = r.score_u - r.score_raw;
+r.score_diff_ci = kd3_quantile(r.boot_score(:, 2) - r.boot_score(:, 1), [0.025 0.975]);
+r.loso_gamma = NaN(1, ns);
+if ns >= 2
+    for s = 1:ns
+        w = w1;  w(s) = 0;
+        fl = kd3_a11_fit(D, w, 'free', F.free.th, false);
+        if fl.ok, r.loso_gamma(s) = fl.gamma; end
+    end
+end
+r.verdict = kd3_a11_verdict(F.free.gamma, r.gamma_ci);
+r.agree = kd3_a11_agree(F.free.gamma, r.gamma_ci, r.score_diff_ci);
+end
+
+% ------------------------------------------------------------------------- the model and its fit
+function [X, off] = kd3_a11_design(E, kind, nW)
+% ln S* of each cell = off + X * phi
+n = numel(E.x);  off = zeros(n, 1);
+switch kind
+    case 'free',  X = [ones(n, 1), E.z];          % s0 + gamma ln S_drift(t)
+    case 'raw',   X = ones(n, 1);                 % gamma = 0
+    case 'drift', X = ones(n, 1);  off = E.z;     % gamma = 1
+    case 'lint',  X = [ones(n, 1), E.tt];         % s0 + eta t / 10
+    case 'pw',    X = full(sparse((1:n).', E.j, 1, n, nW));   % one s*_j per window
+    otherwise,    error('kd3_a11_design: unknown fit %s', kind);
+end
+end
+
+function [LL, P, G] = kd3_a11_eval(th, E, X, off, nW)
+% log-likelihood (binomial cells n, y), P per cell and, if asked, dP / d theta.
+% theta = [c; phi; a_1..a_nW; b_1..b_nW], k = exp(c), f_j = logistic(a_j),
+% h_j = f_j + (1 - f_j) logistic(b_j); P = f_j + (h_j - f_j) / (1 + exp(k (x - ln S*)))
+np = size(X, 2);  n = numel(E.x);
+c = th(1);  phi = th(2:1 + np);  a = th(2 + np:1 + np + nW);  b = th(2 + np + nW:1 + np + 2 * nW);
+k = exp(c);
+v = min(max(k * (E.x - off - X * phi), -700), 700);
+g = 1 ./ (1 + exp(v));
+f = 1 ./ (1 + exp(-a(:)));  be = 1 ./ (1 + exp(-b(:)));
+fj = f(E.j);  bj = be(E.j);
+P = fj + (1 - fj) .* bj .* g;
+P = min(max(P, 1e-12), 1 - 1e-12);
+LL = sum(E.y .* log(P) + (E.n - E.y) .* log(1 - P));
+if nargout > 2
+    Dj = (1 - fj) .* bj;                      % h_j - f_j
+    gg = g .* (1 - g);
+    G = zeros(n, 1 + np + 2 * nW);
+    G(:, 1) = -Dj .* gg .* v;
+    G(:, 2:1 + np) = (Dj .* gg * k) .* X;
+    rr = (1:n).';
+    G(sub2ind(size(G), rr, 1 + np + E.j)) = fj .* (1 - fj) .* (1 - bj .* g);
+    G(sub2ind(size(G), rr, 1 + np + nW + E.j)) = (1 - fj) .* bj .* (1 - bj) .* g;
+end
+end
+
+function [th, LL, ok] = kd3_a11_lm(th, E, X, off, nW)
+% Levenberg-Marquardt on the expected (Fisher) information. A step is kept only if it raises the
+% log-likelihood. Converged when the predicted gain of a full Newton step is below 1e-6
+% (log-likelihood units); when no step raises it any more, converged only if that gain is below
+% 1e-4; not converged after 500 steps.
+ok = false;  lam = 1e-3;
+[LL, P, G] = kd3_a11_eval(th, E, X, off, nW);
+if ~isfinite(LL), return; end
+for it = 1:500
+    q = P .* (1 - P);
+    s = G.' * ((E.y - E.n .* P) ./ q);
+    I = G.' * (G .* (E.n ./ q));
+    dI = max(diag(I), 1e-12);
+    gain = s.' * ((I + 1e-9 * diag(dI)) \ s) / 2;
+    if ~isfinite(gain), return; end
+    if gain < 1e-6, ok = true;  return; end
+    moved = false;
+    while lam <= 1e10
+        th2 = th + (I + lam * diag(dI)) \ s;
+        [LL2, P2] = kd3_a11_eval(th2, E, X, off, nW);
+        if isfinite(LL2) && LL2 > LL
+            th = th2;  LL = LL2;  P = P2;
+            [~, ~, G] = kd3_a11_eval(th, E, X, off, nW);
+            lam = max(lam / 10, 1e-9);  moved = true;
+            break;
+        end
+        lam = lam * 10;
+    end
+    if ~moved, ok = gain < 1e-4;  return; end
+end
+end
+
+function S = kd3_a11_starts(kind, nW, zmid)
+% the grid of starts: s0 in {2, 2.8, 3.5} x c in {0, 0.7}; gamma0 = 0.3 (linear-t: eta0 = 0.3;
+% per window: s*_j0 = s0 + 0.3 ln S_drift(window middle)); a_j = -2.5, b_j = 0.5
+S = {};
+for s0 = [2 2.8 3.5]
+    for c = [0 0.7]
+        switch kind
+            case {'free', 'lint'}, ph = [s0; 0.3];
+            case {'raw', 'drift'}, ph = s0;
+            case 'pw',             ph = s0 + 0.3 * zmid(:);
+        end
+        S{end + 1} = [c; ph; -2.5 * ones(nW, 1); 0.5 * ones(nW, 1)]; %#ok<AGROW>
+    end
+end
+end
+
+function ok = kd3_a11_sane(th, kind, nW)
+% a fit that ran away counts as failed: anything not finite, k = exp(c) outside [e^-6, e^6],
+% a ln S* parameter beyond +-30, or |gamma| / |eta| > 20. (f_j -> 0 or h_j -> 1 is allowed.)
+ok = all(isfinite(th)) && abs(th(1)) <= 6;
+np = numel(th) - 1 - 2 * nW;
+ph = th(2:1 + np);
+if any(strcmp(kind, {'free', 'lint'}))
+    ok = ok && abs(ph(1)) <= 30 && abs(ph(2)) <= 20;
+else
+    ok = ok && all(abs(ph) <= 30);
+end
+end
+
+function F = kd3_a11_pack(F, th, LL, kind, nW)
+np = numel(th) - 1 - 2 * nW;
+ph = th(2:1 + np);  a = th(2 + np:1 + np + nW);  b = th(2 + np + nW:end);
+f = 1 ./ (1 + exp(-a(:)));  be = 1 ./ (1 + exp(-b(:)));
+F.th = th;  F.LL = LL;  F.k = exp(th(1));
+F.f = f.';  F.h = (f + (1 - f) .* be).';
+switch kind
+    case 'free',  F.s0 = ph(1);  F.gamma = ph(2);
+    case 'raw',   F.s0 = ph(1);  F.gamma = 0;
+    case 'drift', F.s0 = ph(1);  F.gamma = 1;
+    case 'lint',  F.s0 = ph(1);  F.eta = ph(2);
+    case 'pw',    F.sstar = exp(ph(:).');
+end
+end
+
+function F = kd3_a11_fit(D, w, kind, th0, polish)
+% Bernoulli maximum likelihood of one model on the cells D, seed s weighted by w(s) (a seed drawn
+% twice counts twice; 0 leaves it out). th0 empty: Levenberg-Marquardt from every start of the grid,
+% the best kept, then the fminsearch polish if asked. th0 given (bootstrap, leave-one-seed-out):
+% from th0, the grid only if that fails. F.ok false = the fit failed (counted, never used).
+nW = D.nW;
+ww = w(D.sid);  ww = ww(:);
+keep = ww > 0;
+E = struct('x', D.x(keep), 'z', D.z(keep), 'tt', D.tt(keep), 'j', D.j(keep), ...
+           'n', D.n(keep) .* ww(keep), 'y', D.y(keep) .* ww(keep));
+F = struct('kind', kind, 'ok', false, 'LL', -Inf, 'th', [], 'nstart_ok', 0, 'nstart_best', 0, ...
+           'polish_gain', NaN, 'k', NaN, 's0', NaN, 'gamma', NaN, 'eta', NaN, 'sstar', NaN(1, nW), ...
+           'f', NaN(1, nW), 'h', NaN(1, nW), 'n', sum(E.n), 'ncells', numel(E.x));
+if isempty(E.x) || any(accumarray(E.j, E.n, [nW 1]) == 0), return; end    % a window left empty
+[X, off] = kd3_a11_design(E, kind, nW);
+if ~isempty(th0)
+    [th, LL, ok] = kd3_a11_lm(th0, E, X, off, nW);
+    if ok && kd3_a11_sane(th, kind, nW)
+        F = kd3_a11_pack(F, th, LL, kind, nW);
+        F.ok = true;  F.nstart_ok = 1;  F.nstart_best = 1;
+        return;
+    end
+end
+S = kd3_a11_starts(kind, nW, D.zmid);
+LLs = NaN(1, numel(S));  best = -Inf;  thb = [];
+for i = 1:numel(S)
+    [th, LL, ok] = kd3_a11_lm(S{i}, E, X, off, nW);
+    if ok && kd3_a11_sane(th, kind, nW)
+        LLs(i) = LL;
+        if LL > best, best = LL;  thb = th; end
+    end
+end
+if isempty(thb), return; end
+F.nstart_ok = nnz(isfinite(LLs));  F.nstart_best = nnz(LLs >= best - 0.01);
+if polish
+    ntot = sum(E.n);
+    obj = @(t) -kd3_a11_eval(t, E, X, off, nW) / ntot;
+    opt = optimset('MaxFunEvals', 2e4, 'MaxIter', 2e4, 'TolX', 1e-6, 'TolFun', 1e-12, 'Display', 'off');
+    [thp, fp] = fminsearch(obj, thb, opt);
+    LLp = -fp * ntot;
+    F.polish_gain = LLp - best;
+    if LLp > best && kd3_a11_sane(thp, kind, nW), thb = thp;  best = LLp; end
+end
+F = kd3_a11_pack(F, thb, best, kind, nW);
+F.ok = true;
+end
+
+function [sr, su, nb] = kd3_a11_score(B, w, f, h, minb, di)
+% alignment score per axis (raw ln S, u): in every (window, bin) with >= minb caustics (seeds
+% weighted by w), q = (p - f_j) / (h_j - f_j) with the per-window fit's floor and plateau; then the
+% mean, over bins filled in >= 3 windows, of the variance (n - 1) of q across windows. Lower = the
+% windows line up better on that axis.
+out = NaN(1, 2);  nb = [0 0];  axn = {'raw', 'u'};
+if any(isnan(f)) || any(isnan(h)), sr = NaN;  su = NaN;  return; end
+for a = 1:2
+    Bx = B.(axn{a});
+    sz = size(Bx.N);  sz(end + 1:3) = 1;
+    N = reshape(sum(Bx.N .* w(:), 1), sz(2), sz(3));
+    H = reshape(sum(Bx.H(:, :, :, di) .* w(:), 1), sz(2), sz(3));
+    ok = N >= minb;
+    q = (H ./ N - f(:)) ./ (h(:) - f(:));
+    q(~ok) = NaN;
+    full = sum(ok, 1) >= 3;
+    if any(full)
+        out(a) = mean(var(q(:, full), 0, 1, 'omitnan'));
+        nb(a) = nnz(full);
+    end
+end
+sr = out(1);  su = out(2);
+end
+
+function g = kd3_a11_synthetic(M, W, S3, ph)
+% A11-synthetic: the real (t, ln S) of annealed seed 0 in the used windows; outcomes drawn from the
+% model with k = 1.5, s0 = 3.3, f_j = 0.07, h_j = 0.45 and gamma = 0, then gamma = 1 (rng 12);
+% each fitted with the free model exactly as the data are (no polish). Returns both gammas.
+i0 = find(M.seeds == 0, 1);
+keep = M.sid == i0;
+M1 = struct('t', M.t(keep), 'lnS', M.lnS(keep), 'sid', ones(nnz(keep), 1), 'seeds', 0, 'nsub', M.nsub);
+Cc = kd3_a11_cells(M1, W, S3, ph);
+x = M1.lnS(Cc.in);  z = log(kd3_a10_sdrift(M1.t(Cc.in), ph.Tau));
+rng(12, 'twister');
+g = NaN(1, 2);  gt = [0 1];
+for q = 1:2
+    P = 0.07 + (0.45 - 0.07) ./ (1 + exp(1.5 * (x - 3.3 - gt(q) * z)));
+    y = accumarray(Cc.ic, double(rand(numel(x), 1) < P), [numel(Cc.n) 1]);
+    F = kd3_a11_fit(kd3_a11_data(Cc, y), 1, 'free', [], false);
+    if F.ok, g(q) = F.gamma; end
+end
+end
+
+function s = kd3_a11_verdict(g, ci)
+% the wording rules of the prompt (Section 9)
+if isnan(g), s = 'the free fit failed';  return; end
+if any(isnan(ci)), s = sprintf('gamma = %.2f, no bootstrap interval', g);  return; end
+lo = ci(1);  hi = ci(2);
+if hi < 0
+    s = sprintf('S* falls with birth time: gamma = %.2f [%.2f, %.2f], below both hypotheses', g, lo, hi);
+elseif lo > 1
+    s = sprintf('S* rises faster than S_drift: gamma = %.2f [%.2f, %.2f], above both hypotheses', g, lo, hi);
+else
+    in0 = lo <= 0 && 0 <= hi;  in1 = lo <= 1 && 1 <= hi;
+    if in0 && ~in1
+        s = sprintf('consistent with H_raw (S* fixed): gamma = %.2f [%.2f, %.2f]', g, lo, hi);
+    elseif in1 && ~in0
+        s = sprintf('consistent with H_drift (S* moves like S_drift): gamma = %.2f [%.2f, %.2f]', g, lo, hi);
+    else
+        s = sprintf('undecided: gamma = %.2f [%.2f, %.2f]', g, lo, hi);
+    end
+end
+end
+
+function c = kd3_a11_class(g, ci)
+% the verdict as a class: raw, drift, falls, rises, undecided (or none: no interval)
+c = 'none';
+if isnan(g) || any(isnan(ci)), return; end
+in0 = ci(1) <= 0 && 0 <= ci(2);  in1 = ci(1) <= 1 && 1 <= ci(2);
+if ci(2) < 0, c = 'falls';
+elseif ci(1) > 1, c = 'rises';
+elseif in0 && ~in1, c = 'raw';
+elseif in1 && ~in0, c = 'drift';
+else, c = 'undecided';
+end
+end
+
+function s = kd3_a11_agree(g, ci, dci)
+% Section 4: the model-light alignment score must agree with the model, or the text says so.
+% The score compares only two axes (raw ln S, u), so it can favour one of them or neither.
+m = kd3_a11_class(g, ci);
+if any(isnan(dci)), s = 'alignment score: no interval';  return; end
+if dci(1) > 0, a = 'raw'; elseif dci(2) < 0, a = 'drift'; else, a = 'none'; end
+at = struct('raw', 'favours raw ln S (H_raw)', 'drift', 'favours u (H_drift)', 'none', 'favours neither axis');
+if strcmp(m, a) && ~strcmp(a, 'none')
+    s = sprintf('alignment score agrees with the model: both favour H_%s', a);
+elseif strcmp(m, 'undecided') && strcmp(a, 'none')
+    s = 'alignment score agrees with the model: neither decides';
+elseif strcmp(m, 'falls') && strcmp(a, 'raw')
+    s = ['alignment score favours raw ln S and the model finds S* falling with birth time: both reject H_drift ' ...
+         '(the score compares only raw ln S and u, so it cannot show the fall)'];
+elseif strcmp(m, 'rises') && strcmp(a, 'drift')
+    s = ['alignment score favours u and the model finds S* rising faster than S_drift: both reject H_raw ' ...
+         '(the score compares only raw ln S and u)'];
+elseif strcmp(m, 'none')
+    s = sprintf('alignment score %s; the model has no gamma interval', at.(a));
+else
+    s = sprintf('alignment score DISAGREES with the model: the score %s, the model says %s', at.(a), m);
+end
+end
+
+function kd3_a11_print(A, S3)
+% the primary result first, then every mode and definition
+md = fieldnames(A).';
+fprintf('\n==================== A11 results ====================\n');
+if isfield(A, 'annealed')
+    o = A.annealed;  r = o.d{strcmp(o.keys, o.primary)};
+    fprintf('PRIMARY (annealed, %s): %s\n', o.primary, r.verdict);
+    fprintf('  logL raw - free %.1f, drift - free %.1f, linear-t - free %.1f (descriptive; no p-values)\n', ...
+            r.dLL_raw, r.dLL_drift, r.dLL_lint);
+    fprintf('  leave-one-seed-out gamma: %s\n', mat2str(r.loso_gamma, 3));
+    fprintf('  alignment score: raw ln S %.4f [%.4f, %.4f], u %.4f [%.4f, %.4f] (lower = windows line up)\n', ...
+            r.score_raw, r.score_raw_ci(1), r.score_raw_ci(2), r.score_u, r.score_u_ci(1), r.score_u_ci(2));
+    fprintf('  u - raw %.4f [%.4f, %.4f]; %s\n', r.score_diff, r.score_diff_ci(1), r.score_diff_ci(2), r.agree);
+    fprintf('  S*_j (per-window fit) with seed-bootstrap 95%%:\n');
+    for j = 1:size(o.W, 1)
+        fprintf('    cycles %4g-%-4g  S* %8.2f [%8.2f, %8.2f]  (%s caustic records)\n', o.W(j, 1), o.W(j, 2), ...
+                r.fit.pw.sstar(j), r.sstar_ci(1, j), r.sstar_ci(2, j), kd3_big(o.nj(j)));
+    end
+    fprintf('  failed bootstrap fits: free %.1f%%, per-window %.1f%%\n', 100 * r.boot_fail_free, 100 * r.boot_fail_pw);
+else
+    fprintf('PRIMARY (annealed, %s): not computed (no annealed run files).\n', S3.A11_PRIMARY);
+end
+for mi = 1:numel(md)
+    o = A.(md{mi});
+    fprintf('\n%s (%s; windows %s):\n', md{mi}, kd3_seeds_text(o.seeds), mat2str(o.W));
+    for di = 1:numel(o.keys)
+        r = o.d{di};
+        fprintf('  %-16s %s; %s\n', o.keys{di}, r.verdict, r.agree);
+    end
+end
+fprintf('=====================================================\n');
+end
+
+function K = kd3_a11_checks(K, R, S3, Z)
+src = 'A11';
+K = kd3_ck(K, 'A11-synthetic', ['free fit on outcomes drawn from the model (k 1.5, s0 3.3, f 0.07, h 0.45) ' ...
+           'at the real (t, ln S) of annealed seed 0: recovered gamma for truth 0 and 1'], [0 1], Z.syn, 0.25, ...
+           'abs', src, Z.syn_why, '');
+dn = '';
+if ~isempty(Z.drop)
+    dn = ['dropped: ' strjoin(arrayfun(@(i) sprintf('%g-%g', Z.drop(i, 1), Z.drop(i, 2)), 1:size(Z.drop, 1), ...
+          'UniformOutput', false), ', ')];
+end
+K = kd3_ck(K, 'A11-windows', 'every window used ends at or before Cf - MINLIFE - 1', Z.lim, Z.Wmax, 0, 'le', ...
+           src, kd3_ternary(isnan(Z.lim), 'no mode was read', ''), dn);
+K = kd3_ck(K, 'A11-windows-dropped', 'windows of S3.A11_WINDOWS dropped (outside [1, Cf - MINLIFE - 1])', [], ...
+           size(Z.drop, 1), 0, 'info', src, '', kd3_ternary(isempty(dn), 'none dropped', dn));
+md = {};  fb = [];  fbP = NaN;  pg = [];
+for mo = {'annealed', 'quenched', 'cosine'}
+    if isfield(R.m, mo{1}) && isfield(R.m.(mo{1}), 'a11'), md{end + 1} = mo{1}; end %#ok<AGROW>
+end
+for i = 1:numel(md)
+    o = R.m.(md{i}).a11;
+    cn = strjoin(arrayfun(@(j) sprintf('%g-%g: %d', o.W(j, 1), o.W(j, 2), o.nj(j)), 1:numel(o.nj), ...
+                 'UniformOutput', false), ', ');
+    K = kd3_ck(K, 'A11-counts', sprintf('%s: fewest caustic records in a used window (all seeds; >= 300)', md{i}), ...
+               [300 Inf], min(o.nj), 0, 'either-range', src, '', cn);
+    for di = 1:numel(o.d)
+        r = o.d{di};
+        fb = [fb, r.boot_fail_free, r.boot_fail_pw]; %#ok<AGROW>
+        if strcmp(md{i}, 'annealed') && strcmp(o.keys{di}, o.primary)
+            fbP = max(r.boot_fail_free, r.boot_fail_pw);
+        end
+        for q = {'free', 'raw', 'drift', 'lint', 'pw'}
+            if ~isnan(r.fit.(q{1}).polish_gain), pg(end + 1) = r.fit.(q{1}).polish_gain; end %#ok<AGROW>
+        end
+    end
+end
+K = kd3_ck(K, 'A11-bootstrap', 'share of bootstrap fits (free and per-window, every mode and definition) that failed', ...
+           0.05, mean(fb), 0, 'le', src, kd3_ternary(isempty(fb), 'no A11 results', ''), ...
+           sprintf('primary (annealed): %.3f', fbP));
+K = kd3_ck(K, 'A11-route', ['annealed seed 0, band_thr20_w4, 0 <= ln S < 10: [caustics 12-18, 18-24, hits 12-18, ' ...
+           '18-24] from kd3_a10_branch_seed and from the A11 data'], Z.route.expected, Z.route.got, 0, 'abs', src, ...
+           Z.route.why, '');
+K = kd3_ck(K, 'A11-optimiser', ['largest log-likelihood gain of the fminsearch polish over the Levenberg-Marquardt ' ...
+           'optimum (S3.A11_POLISH fits)'], 0.01, max([pg, -Inf]), 0, 'le', src, ...
+           kd3_ternary(isempty(pg), 'no polished fit (S3.A11_POLISH = ''none'')', ''), '');
+end
+
+% ------------------------------------------------------------------------- tables
+function kd3_a11_tables(R, S3)
+% A11_fits.csv: every fit's parameters and log-likelihood (+ bootstrap, leave-one-out and scores on
+% the free and per-window rows); A11_table.csv: binned counts and hits per seed and pooled
+if ~S3.SAVE, return; end
+md = {};
+for mo = {'annealed', 'quenched', 'cosine'}
+    if isfield(R.m, mo{1}) && isfield(R.m.(mo{1}), 'a11'), md{end + 1} = mo{1}; end %#ok<AGROW>
+end
+if isempty(md), return; end
+nWm = max(cellfun(@(m) size(R.m.(m).a11.W, 1), md));
+jw = @(p) arrayfun(@(j) sprintf('%s %d', p, j), 1:nWm, 'UniformOutput', false);
+head = [{'mode', 'definition', 'primary', 'fit', 'caustic records', 'fit cells', 'seeds', 'windows', 'logL', ...
+         'logL - free', 'k', 's0', 'gamma', 'eta'}, jw('f window'), jw('h window'), jw('S* window'), ...
+        jw('S* 2.5% window'), jw('S* 97.5% window'), {'gamma boot 2.5%', 'gamma boot 97.5%', 'failed bootstrap fits', ...
+        'leave-one-seed-out gamma', 'score raw lnS', 'score raw 2.5%', 'score raw 97.5%', 'score u', 'score u 2.5%', ...
+        'score u 97.5%', 'score u - raw', 'score u - raw 2.5%', 'score u - raw 97.5%', 'starts converged', ...
+        'starts within 0.01 of the best', 'fminsearch polish gain', 'verdict', 'alignment score vs model'}];
+rows = {};
+pad = @(v) [v(:).', NaN(1, nWm - numel(v))];
+for i = 1:numel(md)
+    o = R.m.(md{i}).a11;
+    wt = strjoin(arrayfun(@(j) sprintf('%g-%g', o.W(j, 1), o.W(j, 2)), 1:size(o.W, 1), 'UniformOutput', false), ' ');
+    for di = 1:numel(o.keys)
+        r = o.d{di};
+        for q = {'free', 'raw', 'drift', 'lint', 'pw'}
+            F = r.fit.(q{1});
+            isF = strcmp(q{1}, 'free');  isP = strcmp(q{1}, 'pw');
+            sc = NaN(1, 9);  gci = NaN(1, 2);  fail = NaN;  lo = '';  sci = NaN(2, nWm);
+            if isF
+                gci = r.gamma_ci;  fail = r.boot_fail_free;  lo = mat2str(r.loso_gamma, 4);
+            end
+            if isP
+                sci(:, 1:size(r.sstar_ci, 2)) = r.sstar_ci;  fail = r.boot_fail_pw;
+                sc = [r.score_raw, r.score_raw_ci, r.score_u, r.score_u_ci, r.score_diff, r.score_diff_ci];
+            end
+            rows(end + 1, :) = [{md{i}, o.keys{di}, double(strcmp(o.keys{di}, o.primary)), q{1}, F.n, F.ncells, ...
+                                 kd3_seeds_text(o.seeds), wt, F.LL, F.LL - r.fit.free.LL, F.k, F.s0, F.gamma, F.eta}, ...
+                                num2cell(pad(F.f)), num2cell(pad(F.h)), num2cell(pad(F.sstar)), num2cell(sci(1, :)), ...
+                                num2cell(sci(2, :)), {gci(1), gci(2), fail, lo}, num2cell(sc), ...
+                                {F.nstart_ok, F.nstart_best, F.polish_gain, kd3_ternary(isF, r.verdict, ''), ...
+                                 kd3_ternary(isF, r.agree, '')}]; %#ok<AGROW>
+        end
+    end
+end
+kd3_write_csv(fullfile(S3.FOLDER, 'A11_fits.csv'), head, rows);
+head = {'mode', 'definition', 'axis', 'seed', 'window from', 'window to', 'bin from', 'bin to', 'caustic records', ...
+        'inside a branch', 'chance'};
+rows = {};
+for i = 1:numel(md)
+    o = R.m.(md{i}).a11;
+    for di = 1:numel(o.keys)
+        for axn = {'raw', 'u'}
+            Bx = o.bins.(axn{1});
+            for s = 0:numel(o.seeds)
+                if s == 0
+                    N = reshape(sum(Bx.N, 1), size(Bx.N, 2), []);
+                    H = reshape(sum(Bx.H(:, :, :, di), 1), size(Bx.N, 2), []);  sl = 'all';
+                else
+                    N = reshape(Bx.N(s, :, :), size(Bx.N, 2), []);
+                    H = reshape(Bx.H(s, :, :, di), size(Bx.N, 2), []);  sl = o.seeds(s);
+                end
+                for j = 1:size(N, 1)
+                    for b = find(N(j, :) > 0)
+                        rows(end + 1, :) = {md{i}, o.keys{di}, kd3_ternary(strcmp(axn{1}, 'raw'), 'ln S', ...
+                                            'u = ln S - ln S_drift(t)'), sl, o.W(j, 1), o.W(j, 2), Bx.lo(b), ...
+                                            Bx.lo(b) + o.bins.bin, N(j, b), H(j, b), H(j, b) / N(j, b)}; %#ok<AGROW>
+                    end
+                end
+            end
+        end
+    end
+end
+kd3_write_csv(fullfile(S3.FOLDER, 'A11_table.csv'), head, rows);
+fprintf('A11 tables: A11_fits.csv and A11_table.csv in %s\n', S3.FOLDER);
+end
+
+% ------------------------------------------------------------------------- figures
+function kd3_a11_figures(R, S3)
+% Only the A11 figures, one panel per figure, with the loop of kd3_a10_figures. S3.FIGS: 'all' or
+% a list of prefixes; a list without any 'A11' prefix draws every A11 figure.
+md = {};
+for mo = {'annealed', 'quenched', 'cosine'}
+    if isfield(R.m, mo{1}) && isfield(R.m.(mo{1}), 'a11'), md{end + 1} = mo{1}; end %#ok<AGROW>
+end
+L = cell(0, 2);
+for i = 1:numel(md), L(end + 1, :) = {sprintf('A11a_%s_raw', md{i}), @(ax, R, S3) kd3_a11_panel_ab(ax, R, S3, md{i}, 'raw')}; end %#ok<AGROW>
+for i = 1:numel(md), L(end + 1, :) = {sprintf('A11b_%s_drift', md{i}), @(ax, R, S3) kd3_a11_panel_ab(ax, R, S3, md{i}, 'u')}; end %#ok<AGROW>
+for i = 1:numel(md), L(end + 1, :) = {sprintf('A11c_%s_Sstar', md{i}), @(ax, R, S3) kd3_a11_panel_c(ax, R, S3, md{i})}; end %#ok<AGROW>
+L(end + 1, :) = {'A11d_gamma_by_definition', @kd3_a11_panel_d};
+want = true(size(L, 1), 1);
+if iscell(S3.FIGS) || ~strcmpi(S3.FIGS, 'all')
+    pre = cellstr(S3.FIGS);
+    pre = pre(strncmp(pre, 'A11', 3));
+    if ~isempty(pre), want = cellfun(@(n) any(cellfun(@(p) strncmp(n, p, numel(p)), pre)), L(:, 1)); end
+end
+if S3.SAVE && ~isfolder(S3.FOLDER), mkdir(S3.FOLDER); end
+fprintf('Drawing %d A11 figures ...\n', nnz(want));
+nbad = 0;
+for i = find(want).'
+    name = L{i, 1};  fn = L{i, 2};
+    try
+        T0 = fn([], R, S3);
+        [f, ax] = kd3_fig(S3, name, T0.ttl, T0.sub);
+        T = fn(ax, R, S3);
+        if S3.SAVE && ~isempty(T.head)
+            kd3_write_csv(fullfile(S3.FOLDER, [name '.csv']), T.head, T.rows);
+        end
+        kd3_save(f, S3, name);
+    catch err
+        nbad = nbad + 1;
+        fprintf('  figure %s failed: %s (%s, line %d)\n', name, err.message, err.stack(1).name, err.stack(1).line);
+    end
+end
+fprintf('A11 figures done (%d failed); PNG, .fig and CSV in %s\n', nbad, S3.FOLDER);
+end
+
+function [o, why] = kd3_a11_get(R, mode)
+o = [];  why = '';
+if ~isfield(R.m, mode) || ~isfield(R.m.(mode), 'a11')
+    why = sprintf('no A11 results for %s: run with S3.A11_ONLY = true and ''%s'' in S3.A11_MODES', mode, mode);
+    return;
+end
+o = R.m.(mode).a11;
+end
+
+function s = kd3_a11_ci(v, ci)
+s = sprintf('%.3g [%.3g, %.3g]', v, ci(1), ci(2));
+end
+
+function s = kd3_a11_tex(s)
+% plain verdict text -> TeX for a title (S_drift, H_raw, H_drift as subscripts)
+s = strrep(strrep(strrep(s, 'S_drift', 'S_{drift}'), 'H_raw', 'H_{raw}'), 'H_drift', 'H_{drift}');
+end
+
+function [lo, hi] = kd3_a11_wilson(h, n)
+% binomial 95% interval (Wilson) of h hits in n trials; treats the trials as independent
+z = 1.959964;  p = h ./ n;
+den = 1 + z^2 ./ n;  cen = (p + z^2 ./ (2 * n)) ./ den;
+hw = z * sqrt(p .* (1 - p) ./ n + z^2 ./ (4 * n.^2)) ./ den;
+lo = cen - hw;  hi = cen + hw;
+end
+
+function kd3_a11_vbars(ax, x, lo, hi, col)
+% vertical bars from lo to hi at x, one line object, kept out of the legend
+x = x(:).';  lo = lo(:).';  hi = hi(:).';
+if isempty(x), return; end
+X = [x; x; NaN(size(x))];  Y = [lo; hi; NaN(size(x))];
+kd3_plot(ax, X(:), Y(:), '-', col, '', 1);
+end
+
+function T = kd3_a11_panel_ab(ax, R, S3, mode, which)
+% A11a (raw ln S) / A11b (u = ln S - ln S_drift(t)): chance per bin and window, primary definition,
+% with each window's curve from the free fit at that window's mean ln S_drift(t)
+nm = kd3_ternary(strcmp(which, 'raw'), 'A11a', 'A11b');
+[o, why] = kd3_a11_get(R, mode);
+if ~isempty(why), T = kd3_missing(ax, nm, why);  return; end
+dp = find(strcmp(o.keys, o.primary), 1);
+r = o.d{dp};  F = r.fit.free;  nW = size(o.W, 1);
+dci = r.score_diff_ci;
+if isnan(r.score_diff) || any(isnan(dci))
+    lowr = 'alignment score not computed for both axes';
+elseif dci(1) > 0
+    lowr = 'windows line up better on raw ln S (as H_{raw} predicts)';
+elseif dci(2) < 0
+    lowr = 'windows line up better on u (as H_{drift} predicts)';
+else
+    lowr = 'no clear difference in how the windows line up';
+end
+ttl = sprintf('%s: %s; score raw %s, u %s, u - raw %s', mode, lowr, kd3_a11_ci(r.score_raw, r.score_raw_ci), ...
+              kd3_a11_ci(r.score_u, r.score_u_ci), kd3_a11_ci(r.score_diff, dci));
+sub = sprintf(['%s, %s, %s caustic records, %s. Points: bins of %.2f with >= %d records (all seeds); bars: ' ...
+               'binomial 95%% (caustic records treated as independent; see A11c for the seed bootstrap); lines: ' ...
+               'free fit (gamma = %.2f) at each window''s mean ln S_{drift}(t). Score: variance of (p - f_j)/(h_j - f_j) ' ...
+               'across windows (per-window fit), mean over bins in >= 3 windows; [seed bootstrap 95%%]. %s'], ...
+              mode, kd3_seeds_text(o.seeds), kd3_big(o.ncaus), kd3_keytext(o.primary), S3.A11_BIN, ...
+              S3.A11_MIN_BIN, F.gamma, kd3_a11_tex(r.agree));
+T = kd3_T(ttl, sub);
+if isempty(ax), return; end
+Bx = o.bins.(which);
+N = reshape(sum(Bx.N, 1), nW, []);  H = reshape(sum(Bx.H(:, :, :, dp), 1), nW, []);
+xc = Bx.lo + o.bins.bin / 2;
+okA = N >= S3.A11_MIN_BIN;
+if ~any(okA(:)), T = kd3_missing(ax, nm, sprintf('no bin holds %d records', S3.A11_MIN_BIN));  return; end
+xr = [min(Bx.lo(any(okA, 1))), max(Bx.lo(any(okA, 1))) + o.bins.bin];
+xs = linspace(xr(1), xr(2), 200);
+col = kd3_steps(nW);
+rows = {};
+for j = 1:nW
+    ok = okA(j, :);
+    p = H(j, :) ./ N(j, :);
+    [lo, hi] = kd3_a11_wilson(H(j, :), N(j, :));
+    kd3_a11_vbars(ax, xc(ok), lo(ok), hi(ok), col(j, :));
+    kd3_plot(ax, xc(ok), p(ok), 'o', col(j, :), sprintf('cycles %g-%g (%s records)', o.W(j, 1), o.W(j, 2), ...
+             kd3_big(o.nj(j))), 1.2, 'MarkerSize', 4);
+    lnS = xs + kd3_ternary(strcmp(which, 'raw'), 0, o.zbar(j));
+    Pc = F.f(j) + (F.h(j) - F.f(j)) ./ (1 + exp(F.k * (lnS - F.s0 - F.gamma * o.zbar(j))));
+    kd3_plot(ax, xs, Pc, '-', col(j, :), '', 1.6);
+    lnc = xc + kd3_ternary(strcmp(which, 'raw'), 0, o.zbar(j));
+    Pb = F.f(j) + (F.h(j) - F.f(j)) ./ (1 + exp(F.k * (lnc - F.s0 - F.gamma * o.zbar(j))));
+    for b = find(N(j, :) > 0)
+        rows(end + 1, :) = {o.W(j, 1), o.W(j, 2), Bx.lo(b), Bx.lo(b) + o.bins.bin, N(j, b), H(j, b), p(b), ...
+                            lo(b), hi(b), double(ok(b)), Pb(b), o.zbar(j)}; %#ok<AGROW>
+    end
+end
+xlim(ax, xr);  ylim(ax, [0 1]);
+if strcmp(which, 'raw')
+    xlabel(ax, 'ln S at the caustic');
+else
+    xlabel(ax, 'u = ln(S / S_{drift}(t)) at the caustic');
+end
+ylabel(ax, 'chance the caustic is inside a branch');
+kd3_legend(ax, 'northeast');
+T.head = {'window from', 'window to', 'bin from', 'bin to', 'caustic records', 'inside a branch', 'chance', ...
+          'binomial 95% low', 'binomial 95% high', 'drawn (>= A11_MIN_BIN)', 'free fit at bin centre', ...
+          'window mean ln S_drift(t)'};
+T.rows = rows;
+end
+
+function T = kd3_a11_panel_c(ax, R, S3, mode)
+% A11c: S*_j of the per-window fit with seed-bootstrap 95% intervals against the window middle (log
+% y); H_raw flat at the caustic-weighted geometric mean, H_drift proportional to S_drift(t) through
+% that mean at the weighted mean middle; the free fit's S*(t) for reference
+C = kd3_palette();
+[o, why] = kd3_a11_get(R, mode);
+if ~isempty(why), T = kd3_missing(ax, 'A11c', why);  return; end
+dp = find(strcmp(o.keys, o.primary), 1);
+r = o.d{dp};  pw = r.fit.pw;  F = r.fit.free;  nW = size(o.W, 1);
+if ~pw.ok, T = kd3_missing(ax, 'A11c', 'the per-window fit failed');  return; end
+nj = o.nj;  mid = o.mid;
+gm = exp(sum(nj .* log(pw.sstar)) / sum(nj));
+tb = sum(nj .* mid) / sum(nj);
+ttl = sprintf('%s: %s; logL raw - free %.1f, drift - free %.1f', mode, kd3_a11_tex(r.verdict), r.dLL_raw, r.dLL_drift);
+sub = sprintf(['%s, %s, %s caustic records, %s. S*_j: per-window fit (shared k, own floor and plateau); bars: ' ...
+               'seed bootstrap 95%% (%d resamples, %d distinct seed multisets); leave-one-seed-out gamma %s; ' ...
+               'linear-t logL - free %.1f. The test separates "S* fixed" from "S* moves like S_{drift}", not ' ...
+               'cause; logL differences are descriptive (no p-values)'], mode, kd3_seeds_text(o.seeds), ...
+              kd3_big(o.ncaus), kd3_keytext(o.primary), o.boot, o.n_multisets, mat2str(r.loso_gamma, 2), r.dLL_lint);
+T = kd3_T(ttl, sub);
+if isempty(ax), return; end
+col = kd3_steps(nW);
+tt = linspace(o.W(1, 1), o.W(end, 2), 200);
+kd3_plot(ax, [o.W(1, 1), o.W(end, 2)], [gm gm], '--', C.ink, sprintf('H_{raw}: S* fixed at %.3g', gm), 1.4);
+kd3_plot(ax, tt, gm * kd3_a10_sdrift(tt, S3.PHYS.Tau) / kd3_a10_sdrift(tb, S3.PHYS.Tau), ':', C.ink, ...
+         'H_{drift}: S* \propto S_{drift}(t)', 1.8);
+kd3_plot(ax, tt, exp(F.s0 + F.gamma * log(kd3_a10_sdrift(tt, S3.PHYS.Tau))), '-', C.gray, ...
+         sprintf('free fit: ln S* = %.2f + %.2f ln S_{drift}(t)', F.s0, F.gamma), 1.4);
+rows = cell(nW, 8);
+for j = 1:nW
+    kd3_a11_vbars(ax, mid(j), r.sstar_ci(1, j), r.sstar_ci(2, j), col(j, :));
+    kd3_plot(ax, mid(j), pw.sstar(j), 'o', col(j, :), sprintf('cycles %g-%g: S* %.3g [%.3g, %.3g]', o.W(j, 1), ...
+             o.W(j, 2), pw.sstar(j), r.sstar_ci(1, j), r.sstar_ci(2, j)), 1.4, 'MarkerSize', 6);
+    rows(j, :) = {o.W(j, 1), o.W(j, 2), mid(j), nj(j), pw.sstar(j), r.sstar_ci(1, j), r.sstar_ci(2, j), ...
+                  kd3_a10_sdrift(mid(j), S3.PHYS.Tau)};
+end
+set(ax, 'YScale', 'log');
+xlim(ax, [o.W(1, 1), o.W(end, 2)]);
+xlabel(ax, 'birth time t (cycles); points at the window middle');
+ylabel(ax, 'S* (where the chance has fallen halfway)');
+kd3_legend(ax, 'northwest');
+T.head = {'window from', 'window to', 'window middle', 'caustic records', 'S* (per-window fit)', 'S* 2.5%', ...
+          'S* 97.5%', 'S_drift(middle)'};
+T.rows = rows;
+end
+
+function T = kd3_a11_panel_d(ax, R, S3)
+% A11d: gamma of the free fit with its seed-bootstrap 95% interval for every definition and mode
+C = kd3_palette();
+md = {};
+for mo = {'annealed', 'quenched', 'cosine'}
+    if isfield(R.m, mo{1}) && isfield(R.m.(mo{1}), 'a11'), md{end + 1} = mo{1}; end %#ok<AGROW>
+end
+if isempty(md), T = kd3_missing(ax, 'A11d', 'no A11 results: run with S3.A11_ONLY = true');  return; end
+lab = {};  g = [];  lo = [];  hi = [];  pri = [];  mcol = zeros(0, 3);  rows = {};
+for i = 1:numel(md)
+    o = R.m.(md{i}).a11;
+    for di = 1:numel(o.keys)
+        r = o.d{di};
+        isP = strcmp(md{i}, 'annealed') && strcmp(o.keys{di}, o.primary);
+        lab{end + 1} = sprintf('%s %s%s', md{i}, o.keys{di}, kd3_ternary(isP, '  (PRIMARY)', '')); %#ok<AGROW>
+        g(end + 1) = r.fit.free.gamma;  lo(end + 1) = r.gamma_ci(1);  hi(end + 1) = r.gamma_ci(2); %#ok<AGROW>
+        pri(end + 1) = isP;  mcol(end + 1, :) = C.mode.(md{i}); %#ok<AGROW>
+        rows(end + 1, :) = {md{i}, o.keys{di}, double(isP), r.fit.free.gamma, r.gamma_ci(1), r.gamma_ci(2), ...
+                            mat2str(r.loso_gamma, 4), r.dLL_raw, r.dLL_drift, r.dLL_lint, r.verdict}; %#ok<AGROW>
+    end
+end
+ip = find(pri, 1);
+if isempty(ip)
+    ttl = 'gamma per definition and mode (the primary, annealed, was not computed)';
+else
+    ttl = sprintf('Primary (annealed, %s): %s', strrep(R.m.annealed.a11.primary, '_', '\_'), kd3_a11_tex(rows{ip, 11}));
+end
+T = kd3_T(ttl, sprintf(['gamma of the free fit, ln S* = s0 + gamma ln S_{drift}(t); bars: seed bootstrap 95%%; ' ...
+          'gamma = 0: S* fixed (H_{raw}); gamma = 1: S* moves like S_{drift} (H_{drift}); %d rows (every ' ...
+          'definition and mode, none selected); the primary row is marked'], numel(g)));
+if isempty(ax), return; end
+n = numel(g);  y = 1:n;
+for i = 1:n
+    kd3_plot(ax, [lo(i) hi(i)], [y(i) y(i)], '-', mcol(i, :), '', kd3_ternary(pri(i), 2.6, 1.4));
+    kd3_plot(ax, g(i), y(i), kd3_ternary(pri(i), 'd', 'o'), mcol(i, :), '', 1.2, ...
+             'MarkerSize', kd3_ternary(pri(i), 8, 4));
+end
+for i = 1:numel(md)
+    kd3_plot(ax, NaN, NaN, 'o', C.mode.(md{i}), md{i}, 1.2, 'MarkerSize', 4);
+end
+kd3_plot(ax, [0 0], [0 n + 1], '--', C.ink, 'H_{raw}: \gamma = 0', 1.2);
+kd3_plot(ax, [1 1], [0 n + 1], ':', C.ink, 'H_{drift}: \gamma = 1', 1.6);
+set(ax, 'YTick', y, 'YTickLabel', lab, 'YDir', 'reverse', 'TickLabelInterpreter', 'none', 'FontSize', 7);
+ylim(ax, [0 n + 1]);
+xlabel(ax, '\gamma (free fit) with seed-bootstrap 95% interval');
+kd3_legend(ax, 'southeast');
+T.head = {'mode', 'definition', 'primary', 'gamma', 'gamma boot 2.5%', 'gamma boot 97.5%', ...
+          'leave-one-seed-out gamma', 'logL raw - free', 'logL drift - free', 'logL linear-t - free', 'verdict'};
+T.rows = rows;
+end
+
 % ===================== colours and figure helpers: kd3_style_reference.m, copied verbatim =====================
 
 function C = kd3_palette()
@@ -14346,4 +15560,18 @@ C = kd3_palette();
 if nargin < 2, loc = 'best'; end
 lg = legend(ax, 'Location', loc, 'Box', 'off');
 set(lg, 'TextColor', C.ink, 'FontSize', 9.5);
+end
+
+function thr = s_rule_thr(SP, N, Tau)
+% Low-stretch threshold for a measurement that covers N kicks (SParams.S_RULE).
+%   'fixed': S_THR_FIXED, whatever N is.
+%   'drift': S_drift(N) = (sqrt(4 + (N*Tau)^2) + N*Tau)/2, the largest singular
+%            value of the pure drift [1 N*Tau; 0 1] -- the stretch N drifts give
+%            with no kick at all (2.00 at N = 3, 5.19 at N = 10 for Tau = 0.5).
+% N may be a vector (elementwise).
+if strcmp(SP.S_RULE, 'drift')
+    thr = (sqrt(4 + (N*Tau).^2) + N*Tau) / 2;
+else
+    thr = SP.S_THR_FIXED;
+end
 end

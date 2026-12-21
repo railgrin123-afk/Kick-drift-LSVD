@@ -31,7 +31,28 @@ stage3/kdpy/
   run_all.py           one simulation pass per (mode, seed) feeds every analysis; ProcessPoolExecutor
   a10_growth.py        A10  algebraic or exponential stretching; stand-alone (not in run_all), twin of
                             the MATLAB kd3_a10_* block
+  a11_sstar_time.py    A11  does the branch-formation stretch S* move with birth time? stand-alone,
+                            twin of the MATLAB kd3_a11_* block
 ```
+
+### A11 (S* against birth time), stand-alone
+
+Status: untested; only static checks were run (`py_compile` here, Octave `__parse_file__` for the MATLAB block).
+
+Question: is the stretch S* at which a record stops forming branches fixed (H_raw, gamma = 0) or does it move like free flight, ln S*(t) = s0 + gamma ln S_drift(t) with gamma = 1 (H_drift)? Per birth window j the model is P = f_j + (h_j - f_j) / (1 + exp(k (ln S - s0 - gamma ln S_drift(t)))) with each window's own floor f_j and plateau h_j. Fits: free, raw (gamma = 0), drift (gamma = 1), linear-t (ln S* = s0 + eta t / 10) and per-window S*_j. Uncertainty comes only from the seeds (seed bootstrap with `--boot` resamples, leave-one-seed-out); log-likelihood differences are descriptive. A model-light alignment score (variance across windows of the normalised chance per ln S bin, on raw ln S and on u = ln S - ln S_drift(t)) is reported next to the model, with a sentence saying whether the two agree.
+
+```
+python -m kdpy.a11_sstar_time --source matlab --runs ../figures_stage3/runs
+python -m kdpy.a11_sstar_time --source kdpy --raw out/a3_cusp_to_branch --windows 5-10,10-15,15-20,20-25
+```
+
+`--source matlab` reads the MATLAB run files with `h5py`, covering every region definition `band_thrXX_wY` / `line_thrXX_wY`. `--source kdpy` reads kdpy A3 raw files that hold per-cusp `t`, `lnS` and `became_w{w}_thr{xx}`; the records are then cusps, not caustics. The current kdpy A3 saves aggregated counts only, and the loader refuses such files with a message. The per-cusp format is that of `a3_cusp_to_branch.per_seed` at commit 417314f.
+
+Optimiser: Levenberg-Marquardt (Fisher scoring) from the prompt's six starts, then a Powell polish (scipy) on the `--polish` fits. MATLAB uses the same scheme with an fminsearch polish. Fit cells group records of one seed and record moment whose ln S agree to `--lns-round` (0.01; 0 disables). Output in `--out` (default `figures_stage3/python_a11_<source>`): A11a-d PNG + CSV, `A11_fits.csv`, `A11_table.csv` and `checks_a11.csv`.
+
+In MATLAB the same analysis runs with `S3.A11_ONLY = true` (run 6 in the file header). It adds `R.m.<mode>.a11` and the A11 checks (including A11-route against `kd3_a10_branch_seed`) to `stage3_results.mat`.
+
+**Low-stretch rule in the main script (Part 0).** `SParams.S_RULE = 'fixed'` (default) keeps S <= `S_THR_FIXED` = 2. `'drift'` uses S <= S_drift(N) for the N cycles a measurement covers, via `s_rule_thr`; file names then get `_Sdrift`. Under `'fixed'` the numbers are unchanged. New outputs: the `rule_compare` figures every cycle and the `rule_compare_vs_cycle` summary.
 
 ### A10 (growth laws), stand-alone
 
