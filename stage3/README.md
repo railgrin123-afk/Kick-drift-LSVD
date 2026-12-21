@@ -52,7 +52,7 @@ Optimiser: Levenberg-Marquardt (Fisher scoring) from the prompt's six starts, th
 
 In MATLAB the same analysis runs with `S3.A11_ONLY = true` (run 6 in the file header). It adds `R.m.<mode>.a11` and the A11 checks (including A11-route against `kd3_a10_branch_seed`) to `stage3_results.mat`.
 
-**Low-stretch rule in the main script (Part 0).** `SParams.S_RULE = 'fixed'` (default) keeps S <= `S_THR_FIXED` = 2. `'drift'` uses S <= S_drift(N) for the N cycles a measurement covers, via `s_rule_thr`; file names then get `_Sdrift`. Under `'fixed'` the numbers are unchanged. New outputs: the `rule_compare` figures every cycle and the `rule_compare_vs_cycle` summary.
+**Low-stretch rule in the main script (Part 0).** `SParams.S_RULE = 'fixed'` (default) keeps S <= `S_THR_FIXED` = 2. `'drift'` uses S <= S_drift(N) for the N cycles a measurement covers, via `s_rule_thr`, and adds `_Sdrift` to file names. Both rules are drawn side by side every cycle (`rule_compare`), with a summary against cycle in fig 6460 (`rule_compare_vs_cycle`).
 
 ### A10 (growth laws), stand-alone
 
