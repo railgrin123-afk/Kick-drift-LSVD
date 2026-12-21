@@ -138,8 +138,8 @@
 % ========================================================================
 
 clear;
-RUN.MAIN   = true;     % the stage-2 script, as before
-RUN.STAGE3 = true;     % the new analyses (they do not need the main run)
+RUN.MAIN   = true;      % the stage-2 script, as before
+RUN.STAGE3 = false;     % the new analyses (they do not need the main run)
 STYLE.BRIGHT_MAP = 'blues';   % brightness maps: 'blues' (as the drafts) or 'magma'
 kd3_style(STYLE);
 C = kd3_palette();     % the colours of every figure (kd3_palette at the end of the file)
@@ -235,7 +235,7 @@ if mod(cols,2), img0 = img0(:,2:end,:); end
 [rows, cols, ~] = size(img0);
 
 % -------------------- dynamics parameters --------------------
-cycles = 13;
+cycles = 25;
 row0   = rows/2;
 lc     = 0.05;
 K0     = 0.025;
@@ -328,10 +328,9 @@ OVERLAY_S_FIELD_ON_DOTS = true;
 % purple overlay (was magenta): material that dropped from S > S_THR to S <= S_THR
 % Banded probe dots scattered over the whole-frame S-field composite
 % (fig 4000). Off: at these densities they cover the S-field they are drawn
-% on without adding anything it does not already show, and the zoom probe
-% grids give the same measurement over a region you choose, on a regular
-% lattice, at a spacing you choose. The probes are still computed and still
-% saved to cycleData; this only stops them being painted over fig 4000.
+% on without adding anything it does not already show. The probes are still
+% computed and still saved to cycleData; this only stops them being painted
+% over fig 4000.
 SHOW_DOTS_ON_S_FIELD = false;
 
 SHOW_Y2B_MAGENTA = true;
@@ -367,7 +366,7 @@ CHECKPOINT.KEEP  = 1;
 RESUME_FROM      = '';
 
 % -------------------- S-map params --------------------
-SParams.Nwin      = 13;        % target window length; early cycles auto smaller
+SParams.Nwin      = 25;        % target window length; early cycles auto smaller
 SParams.PITCH_YX  = [12 12];   % probe lattice spacing
 SParams.JITTER_FR = 0.8;       % jitter as fraction of pitch
 
@@ -383,7 +382,49 @@ SParams.JITTER_FR = 0.8;       % jitter as fraction of pitch
 % N=12, 17.6% at N=25 and 39.5% at N=40, all of it cancellation and none of
 % it a property of the dynamics.
 SParams.DET_TOL = 5e-3;        % UNUSED (see above); kept so saved metadata stays comparable
-SParams.S_THR   = 2.0;         % your criterion: S <= 2 is low-stretch
+% -------------------- low-stretch rule (S_RULE) --------------------
+% 'fixed': low-stretch = S <= S_THR_FIXED (2.0, the criterion used so far).
+% 'drift': low-stretch = S <= S_drift(N), the stretch of free flight (every
+%          kick slope zero, pure drift) over the same N cycles that S covers:
+%          S_drift(N) = (sqrt(4 + (N*Tau)^2) + N*Tau)/2 = largest singular
+%          value of [1 N*Tau; 0 1]; at Tau = 0.5 it is 2.00 at N = 3, 5.19 at
+%          N = 10 and 6.65 at N = 13.
+%          The S-field, its blobs, the dots and the purple overlay measure S
+%          over the window Nw = min(Nwin, cycle), so they use S_drift(Nw); the
+%          hazard tracers, the launched lines (Parts 1, 2, 4) and the BANDFIG
+%          bands measure S from cycle 0, so they use S_drift(cycle).
+% SParams.S_THR is set again at the start of every cycle (s_rule_thr, end of
+% file); S_THR_hist keeps the S-field threshold of every cycle and is saved
+% with the run. A 'drift' run puts '_Sdrift' after the mode in every file name
+% (RUN_TAG), so the two rules never overwrite each other. Stage 2 and Stage 3
+% do not read this setting. Do not resume a checkpoint across rules.
+SParams.S_RULE      = 'fixed';     % 'fixed' | 'drift'
+SParams.S_THR_FIXED = 2.0;         % the 'fixed' threshold
+SParams.S_THR       = SParams.S_THR_FIXED;   % this cycle's threshold (set in the loop)
+SParams.S_RULE = validatestring(SParams.S_RULE, {'fixed', 'drift'});
+if strcmp(SParams.S_RULE, 'drift')
+    RULE_SFX     = '_Sdrift';
+    S_RULE_TXT   = 'S \leq S_{drift}(N_w)';          % titles and legends (TeX)
+    S_RULE_PLAIN = 'S <= S_drift(Nw)';                % text files
+else
+    RULE_SFX     = '';
+    S_RULE_TXT   = sprintf('S \\leq %.2f', SParams.S_THR_FIXED);
+    S_RULE_PLAIN = sprintf('S <= %.2f', SParams.S_THR_FIXED);
+end
+RUN_TAG = [char(KICK_MODE) RULE_SFX];   % file-name tag: the mode, plus the rule when 'drift'
+
+% -------------------- both rules side by side (RULE_CMP) --------------------
+% Independent of S_RULE: every cycle the SAME S-field is judged by both rules
+% and drawn on the kick-drift image, left S <= S_THR_FIXED, right
+% S <= S_drift(Nw) (teal = low-stretch, yellow = stretched, orange line = the
+% threshold; titles: low-stretch share of the frame and blob count). Saved as
+% rule_compare_<mode>_cycle_NN.fig. After the run, fig 6460 plots the share and
+% the blob count of both rules against cycle, a table is printed, and the
+% numbers are saved as rule_cmp in the results file.
+RULE_CMP.ENABLE = true;
+RULE_CMP.ALPHA  = 0.40;                 % tint over the kick-drift image
+RULE_CMP.TEAL   = [33 161 168] / 255;   % low-stretch
+RULE_CMP.YELLOW = [242 212 58] / 255;   % stretched
 
 % dots deposited at START (because you want S vs where we started)
 SParams.DEPOSIT_AT_FINAL = true;
@@ -416,52 +457,6 @@ SParams.S_CLIP_MAX        = 15;    % color scale upper cap for display (logarith
 
 % Contours: to avoid spaghetti, default is ONLY the threshold contour S=2
 SParams.SHOW_ONLY_THR_CONTOUR = true;
-
-% -------------------- ZOOM PROBE GRIDS --------------------
-% A fixed lattice of probe points over a chosen window. Each probe measures S
-% exactly at its own position and is drawn in its S band's colour; probes whose
-% S falls in no band (S > 3.0, or a rejected monodromy) are not drawn at all.
-%
-% The lattice is REGULAR, with no jitter. Smap_dots_snapshot deliberately
-% jitters its probes by JITTER_FR of the pitch, which is right for an unbiased
-% estimate over the whole frame -- an unjittered lattice can beat against
-% structure in S -- but wrong for reading a specific region, where you want the
-% same points every cycle so two cycles can be compared dot for dot.
-ZOOM.ENABLE = true;
-
-% One row per window: [row0 col0 height width], 1-based pixel coordinates of
-% the displayed frame. height/width ARE the zoom resolution, so 400 400 is a
-% 400x400 px region.
-%
-% A window is always shown as a plain rectangle of the frame. If it will not
-% fit, the size is capped at the frame and the origin is pulled back until the
-% whole extent is inside, with a warning naming the window actually used --
-% [1 1 rows cols] is the whole frame, and anything larger resolves to it.
-% Windows used to wrap on the torus instead, which pasted the far side of the
-% frame onto the near side: [761 761 1980 1980] on a 1920x1920 frame put rows
-% 1921-2740 back at rows 1-820, so the bottom of the picture appeared sliced
-% off and stacked above the top.
-% An optional 5th column sets that window's own probe spacing; without it
-% every window uses ZOOM.SPACING. A whole-frame view and a 400x400 view want
-% very different densities, so the defaults differ here.
-ZOOM.WINDOWS = [   1    1 rows cols  8 ; ...   % whole frame, uncropped
-                 761  761  2100  2100  1];
-
-% Default probe spacing in pixels for windows that do not set their own:
-% 1 = every pixel in the window, 2 = every other, 4, 8, ...
-% Cost is (height*width)/spacing^2 monodromies per window per cycle. 400x400
-% at spacing 1 is 160,000, about 4% of one full-frame S-field sweep; the whole
-% frame at spacing 8 is 57,600. Spacing does not bias WHICH probes survive --
-% measured 9.7%, 9.8%, 9.7%, 9.7% of probes in band at spacing 1, 2, 4, 8 --
-% it only sets how densely the surviving structure is sampled.
-ZOOM.SPACING = 2;
-
-% Dot size in points. Large windows need a smaller marker: at whole-frame
-% extent with fine spacing the dots will otherwise cover the picture they sit
-% on, which is the failure mode that made the scattered dots on fig 4000 not
-% worth keeping.
-ZOOM.MARKER     = 12;
-ZOOM.SHOW_IMAGE = true;    % draw the kick-drift frame behind the dots
 
 % -------------------- HAZARD TRACER --------------------
 % A lattice of fixed INITIAL conditions carrying its own running monodromy,
@@ -631,13 +626,15 @@ BANDFIG.FOLDER       = 'saved_band_figures';
 BRANCH.THR           = 2;        % branch: amount >= THR ...
 BRANCH.MINLIFE       = 1;        % ... for at least MINLIFE cycles
 BRANCH.THR_LIST      = [1.5 2 3];  % the branch statistics are repeated at these thresholds
-if ~exist('MODE_TAG', 'var'), MODE_TAG = KICK_MODE; end
+if ~exist('MODE_TAG', 'var'), MODE_TAG = RUN_TAG; end   % RUN_TAG: mode (+ '_Sdrift')
+BANDFIG.FILE_SFX = RULE_SFX;     % other modes' saved runs are read with the same rule
+if strcmp(SParams.S_RULE, 'drift'), BANDFIG.S_RULE_TXT = S_RULE_PLAIN; end
 
 % ============ STAGE 2 (see the top of this file) ============
 % Only READS the run; draws its own random numbers (each seed's kicks, the
 % 300 parcels of Part 4A, a few fixed subsamples, the fresh-kick diagnostic)
 % after saving this run's random-number state, and restores it at the end.
-STAGE2.ENABLE       = true;
+STAGE2.ENABLE       = false;    % Stage 2 does not use S_RULE; true runs it (slow)
 STAGE2.CYCLES       = 30;            % stage-2 length (independent of `cycles`)
 STAGE2.SEEDS        = 0:4;           % random seeds analysed (randomSeed's kicks are checked)
 STAGE2.TRACER_STEP  = 4;             % px: 480 x 480 = 230,400 parcels (+ the same grid shifted by half)
@@ -661,23 +658,28 @@ STAGE2.FOLDER       = 'figures_stage2';
 STAGE2.DPI          = 150;
 
 % ---- DOT colours, one per S band (see dot_band_index for the bands) ----
-% Hoisted out of the per-cycle loop: these are constants, and the zoom probe
-% figures need them too.
+% Hoisted out of the per-cycle loop: these are constants.
 % Oranges below S = 2 (darkest = least stretched), blues above (kd3_sbins6).
 dot_cmap = kd3_sbins6();
 dot_band_labels = {'S < 1.5','1.5 - 1.8','1.8 - 2.0', ...
                    '2.0 - 2.2','2.2 - 2.5','2.5 - 3.0'};
+if strcmp(SParams.S_RULE, 'drift')   % 'drift': dots are banded by S / S_THR (S_d = S_drift(Nw))
+    dot_band_labels = {'S < 0.75 S_d','0.75 - 0.9 S_d','0.9 - 1.0 S_d', ...
+                       '1.0 - 1.1 S_d','1.1 - 1.25 S_d','1.25 - 1.5 S_d'};
+end
 
-% S-field colormap: light blue (low S) -> dark blue (high S), trimmed so its
-% lightest shade still shows on white (kd3_blues). The old name is kept, so its
-% call sites and every cmapS pass-through keep working; it is no longer blue-yellow.
+% S-field colormap: the original one, dark cyan (low S) -> teal -> yellow
+% (high S), on the log colour scale of apply_log_S_cmap. Used by every S-field
+% figure (continuous S-field, S on the kick-drift image, final field, BANDFIG).
 nCmap = 256;
 t = linspace(0, 1, nCmap)';
-cmap_blue_yellow = kd3_blues(nCmap, true);
+cmap_blue_yellow = [ 0.0*(1-t).^2 + 0.129*2.*t.*(1-t) + 0.993*t.^2, ...
+                     0.25*(1-t).^2 + 0.566*2.*t.*(1-t) + 0.906*t.^2, ...
+                     0.35*(1-t).^2 + 0.692*2.*t.*(1-t) + 0.144*t.^2 ];
 
 
 % ---- Stage 3: fixed analyses (see header) ----
-S3.CHECK_RUN      = true;          % first run: annealed, seed 0, 20 cycles, checks only
+S3.CHECK_RUN      = false;          % first run: annealed, seed 0, 20 cycles, checks only
 S3.REPLOT_ONLY    = false;         % true: redraw from stage3_results.mat, no simulation
 S3.MODES          = {'annealed'};  % add 'quenched' for comparisons
 S3.SEEDS          = 0:4;
@@ -850,10 +852,10 @@ blob_area_history = cell(cycles,1);
 % variable the new run does not rewrite survives, and an array the new run
 % indexes to a smaller size keeps the old run's tail. So the file is removed
 % first and every run starts clean.
-matFileName = "full_cycle_data_" + KICK_MODE + ".mat";
+matFileName = "full_cycle_data_" + RUN_TAG + ".mat";
 % named here, with the MAT file, because the console blob table refers to it
 % before the file itself is written
-blobSummaryName = "blob_summary_" + KICK_MODE + ".txt";
+blobSummaryName = "blob_summary_" + RUN_TAG + ".txt";
 if isfile(matFileName)
     delete(matFileName);
 end
@@ -896,10 +898,6 @@ runMetadata.cycles = cycles;
 
 % Complete S settings
 runMetadata.SParams = SParams;
-
-% Zoom probe grids (windows are stored as REQUESTED; each figure clamps its
-% own window into the frame and warns if it had to)
-runMetadata.ZOOM = ZOOM;
 
 % Hazard tracers and coherence length
 runMetadata.LAG = LAG;
@@ -947,6 +945,10 @@ dotStats_history = cell(cycles,1);
 % monodromy M. One step is applied per cycle, so S_N for the SAME material is
 % available at every N without ever re-integrating from the start.
 haz_f     = nan(cycles,1);   % fraction of tracers with S <= S_THR
+S_THR_hist = nan(cycles,1);  % the S-field low-stretch threshold used each cycle (S_RULE)
+cmp_thr    = nan(cycles,2);  % RULE_CMP: [S_THR_FIXED, S_drift(Nw)] each cycle
+cmp_frac   = nan(cycles,2);  % RULE_CMP: low-stretch share of the measured lattice
+cmp_nblobs = nan(cycles,2);  % RULE_CMP: low-stretch blob count (BLOB_CONN-connected)
 haz_gross = nan(cycles,1);   % P(leaves the low set at N | was in it at N-1)
 haz_net   = nan(cycles,1);   % 1 - f(N)/f(N-1), the naive form
 haz_reent = nan(cycles,1);   % share of the low set at N that was NOT low at N-1
@@ -999,7 +1001,7 @@ end
 % Index N+1 holds cycle N, N = 0..cycles.
 if AN.ENABLE
     an_C     = cycles;
-    an_thr   = SParams.S_THR;
+    an_thr   = s_rule_thr(SParams, 0, Tau);   % cycle 0; set again every cycle (S_RULE)
     an_nrow  = numel(LINE.ROWS);
     an_nbL   = round(cols / LINE.BIN);
     an_nbB   = round(cols / BANDP.BIN);
@@ -1174,6 +1176,14 @@ for it = itStart:cycles
     a_rms_cyc(it) = sqrt(mean(a_loc_.^2));
     a_max_cyc(it) = max(abs(a_loc_));
     clear a_loc_
+
+    % ---- this cycle's low-stretch thresholds (SParams.S_RULE) ----
+    % S-field, blobs, dots, purple overlay: S over the window min(Nwin, it);
+    % tracers, launched lines, BANDFIG bands: S over cycles 0..it.
+    SParams.S_THR  = s_rule_thr(SParams, min(SParams.Nwin, it), Tau);
+    S_THR_lag_     = s_rule_thr(SParams, it, Tau);
+    S_THR_hist(it) = SParams.S_THR;
+    if AN.ENABLE, an_thr = S_THR_lag_; end
     dp_x_hist{end+1} = dp_x; %#ok<SAGROW>
 
     % ---- advance the hazard tracers one step with THIS cycle's kick ----
@@ -1201,7 +1211,7 @@ for it = itStart:cycles
         tt_    = tr_a.^2 + tr_b.^2 + tr_c.^2 + tr_d.^2;
         S_lag_ = (sqrt(tt_+2) + sqrt(max(tt_-2,0))) / 2;
         clear tt_
-        lowNow_ = S_lag_ <= SParams.S_THR;
+        lowNow_ = S_lag_ <= S_THR_lag_;          % S from cycle 0 (S_RULE)
 
         % The accumulator's M covers kicks 1..it, which is the window
         % Sfield_snapshot uses only while t0 stays pinned at 0. Past that the
@@ -1259,7 +1269,11 @@ for it = itStart:cycles
                 % Checked over 318,221 re-entry events: zero violations, and
                 % the bound is reached (ratio 0.9999) when the step's
                 % contracting direction lines up with the accumulated stretch.
-                reent_Sprev_hist{it} = tr_Sprev(ent_);
+                if strcmp(SParams.S_RULE, 'drift')   % 'drift': S_{N-1} / its threshold S_drift(N-1)
+                    reent_Sprev_hist{it} = tr_Sprev(ent_) / s_rule_thr(SParams, it-1, Tau);
+                else
+                    reent_Sprev_hist{it} = tr_Sprev(ent_);
+                end
 
                 % --- dwell: does the cohort that just entered leave faster? ---
                 est_ = tr_lowPrev & ~tr_enteredPrev;
@@ -1377,7 +1391,7 @@ for it = itStart:cycles
 
     % ---- BANDFIG: carry the three bands' material one cycle (reads dp_x only) ----
     if BANDFIG.ENABLE
-        bf = bandfig_step(bf, dp_x, it, Tau, row0, cols, SParams.S_THR, BANDFIG);
+        bf = bandfig_step(bf, dp_x, it, Tau, row0, cols, S_THR_lag_, BANDFIG);   % S from cycle 0
     end
 
     % ---- warp for visualization (pullback) ----
@@ -1413,7 +1427,7 @@ for it = itStart:cycles
 
         nexttile; imshow(stage2_img, []); axis image off; title('AFTER DRIFT');
         drawnow;
-        save_cycle_figure(figA,    "before_kick_drift", it, KICK_MODE);
+        save_cycle_figure(figA,    "before_kick_drift", it, RUN_TAG);
     end
 
     cur = stage2_img;
@@ -1422,6 +1436,8 @@ for it = itStart:cycles
     Tcur = numel(dp_x_hist);
     Nw   = min(SParams.Nwin, Tcur);
     t0_recent = max(0, Tcur - Nw);
+    SParams.S_THR  = s_rule_thr(SParams, Nw, Tau);   % the S-field window's threshold (S_RULE)
+    S_THR_hist(it) = SParams.S_THR;
 
     cycleData.NwinPerCycle(1,it) = uint16(Nw);
     cycleData.t0PerCycle(1,it)   = uint16(t0_recent);
@@ -1560,6 +1576,7 @@ for it = itStart:cycles
         % The threshold is SParams.S_THR. The previous version tested a
         % hard-coded 4.8 while every label around it said 2.
         y2bMask_final = false(rows, cols);
+        S_THR_prev_ = s_rule_thr(SParams, min(SParams.Nwin, max(it-1, 0)), Tau);   % the previous cycle's field threshold
         if SHOW_Y2B_MAGENTA && it > 1 && ~isempty(S_prev_final) && any(valid(:))
             % smaller blocks than the upsampler uses: this loop keeps ~8
             % full-block temporaries alive at once, not two
@@ -1583,7 +1600,7 @@ for it = itStart:cycles
                 Sp = interp2(double(S_prev_final), xq, yq, 'linear');
 
                 y2bMask_final(r0b:r1b, :) = valid(r0b:r1b, :) & isfinite(Sp) & ...
-                                            (Sp > SParams.S_THR) & ...
+                                            (Sp > S_THR_prev_) & ...
                                             (Sfine_final(r0b:r1b, :) <= SParams.S_THR);
             end
             clear Xb Yb y1b x1b xpb x0f i0b i1b dpb ypb xq yq Sp
@@ -1627,7 +1644,7 @@ for it = itStart:cycles
         % cross-check above), so exact-vs-tracers can legitimately part.
         reent_eul_magenta(it) = y2b_frac(it);
         if it > 1 && ~isempty(ScoarsePrev) && nnz(validC) > 0
-            reent_eul_exact(it) = nnz(blueC & (ScoarsePrev > SParams.S_THR)) / nnz(validC);
+            reent_eul_exact(it) = nnz(blueC & (ScoarsePrev > s_rule_thr(SParams, Nw-1, Tau))) / nnz(validC);
         end
         clear ScoarsePrev
         if it > 1
@@ -1735,6 +1752,45 @@ for it = itStart:cycles
             it, SParams.S_THR, area_blue_px(it), frac_blue(it), n_blue_blobs(it), ...
             area_yellow_px(it), frac_yellow(it), n_yellow_blobs(it));
 
+        % ---- RULE_CMP: the same S-field under both rules, side by side ----
+        if RULE_CMP.ENABLE && ~isempty(Sfine_final) && any(valid(:))
+            spF_ = SParams;  spF_.S_RULE = 'fixed';
+            spD_ = SParams;  spD_.S_RULE = 'drift';
+            thrC_ = [s_rule_thr(spF_, Nw, Tau), s_rule_thr(spD_, Nw, Tau)];
+            cmp_thr(it, :) = thrC_;
+            for r_ = 1:2                       % measured lattice, as frac_blue and n_blue_blobs
+                lowC_ = validC & (Scoarse <= thrC_(r_));
+                cmp_frac(it, r_)   = nnz(lowC_) / max(nnz(validC), 1);
+                cmp_nblobs(it, r_) = blob_stats_any(lowC_, SParams.BLOB_CONN);
+            end
+            fprintf('         both rules: S<=%.2f share %.4f blobs %d | S<=S_drift(%d)=%.2f share %.4f blobs %d\n', ...
+                    thrC_(1), cmp_frac(it,1), cmp_nblobs(it,1), Nw, thrC_(2), cmp_frac(it,2), cmp_nblobs(it,2));
+
+            figR = figure(fignum(FIG_OFFSET + 4100, it, KEEP_FIGS_PER_CYCLE)); clf;
+            set(figR, 'Color', 'w', 'Position', [60 80 1700 900], ...
+                'Name', sprintf('Cycle %d: S <= %.2f vs S <= S_drift(%d) on the kick-drift image', it, thrC_(1), Nw));
+            tiledlayout(figR, 1, 2, 'TileSpacing', 'compact', 'Padding', 'compact');
+            ruleName_ = {sprintf('S \\leq %.2f  (fixed)', thrC_(1)), ...
+                         sprintf('S \\leq S_{drift}(%d) = %.2f', Nw, thrC_(2))};
+            for r_ = 1:2
+                axR_ = nexttile;
+                imshow(min(max(stage2_img, 0), 1)); axis image off; hold(axR_, 'on');
+                lowF_ = valid & (Sfine_final <= thrC_(r_));
+                overlay_mask_rgb(lowF_,          RULE_CMP.TEAL,   RULE_CMP.ALPHA);
+                overlay_mask_rgb(valid & ~lowF_, RULE_CMP.YELLOW, RULE_CMP.ALPHA);
+                contour(axR_, Sfine_final, thrC_(r_) * [1 1], 'LineColor', C.orange, 'LineWidth', 1.0);
+                title(axR_, sprintf('%s:  teal %.1f%% of the frame,  %d blobs', ruleName_{r_}, ...
+                      100 * cmp_frac(it, r_), cmp_nblobs(it, r_)), 'FontSize', 11);
+                hold(axR_, 'off');
+            end
+            sgtitle(figR, sprintf(['cycle %d (%s): the same S-field (window Nw = %d, cycles %d-%d) under both rules' ...
+                    '   |   teal = low-stretch, yellow = stretched, orange = the threshold'], ...
+                    it, KICK_MODE, Nw, t0_recent, it), 'FontSize', 11);
+            drawnow;
+            save_cycle_figure(figR, "rule_compare", it, KICK_MODE);
+            clear spF_ spD_ thrC_ lowC_ lowF_ axR_ r_ ruleName_
+        end
+
         figS = figure(fignum(FIG_OFFSET + 5000, it, KEEP_FIGS_PER_CYCLE)); clf;
         set(figS,'Color','w','Position',[1000 80 900 900], ...
             'Name', sprintf('Cycle %d: S-field at CURRENT locations (banded regions)', it));
@@ -1746,7 +1802,7 @@ for it = itStart:cycles
         %   4: 1.5<=S<1.8      10: 3.0<S<=3.5
         %   5: 1.8<=S<=2.0     11: 3.5<S<=4.0
         %   6: 2.0<S<=2.2      12: S>4.0
-        Sf = Sfine_final;
+        Sf = Sfine_final * (SParams.S_THR_FIXED / SParams.S_THR);   % 'drift': bands of S / S_THR, scaled to the fixed edges
         Mf = maskFine_final;
         Lband = zeros(size(Sf), 'uint8');
         Lband(Mf & Sf <  1.0)                        = 1;
@@ -1807,8 +1863,14 @@ for it = itStart:cycles
         cb.TickLabels = {'S<1.0','1.0-1.3','1.3-1.5','1.5-1.8','1.8-2.0', ...
                          '2.0-2.2','2.2-2.5','2.5-2.7','2.7-3.0','3.0-3.5', ...
                          '3.5-4.0','S>4.0'};
-        title(sprintf('cycle %d: S at CURRENT location (x_N,y_N) - banded regions | Nwin=%d, t0=%d', ...
-              it, Nw, t0_recent));
+        if strcmp(SParams.S_RULE, 'drift')
+            cb.TickLabels = {'<0.50','0.50-0.65','0.65-0.75','0.75-0.90','0.90-1.0', ...
+                             '1.0-1.1','1.1-1.25','1.25-1.35','1.35-1.5','1.5-1.75', ...
+                             '1.75-2.0','>2.0'};
+            cb.Label.String = sprintf('S / S_{drift}(%d) = S / %.2f', Nw, SParams.S_THR);
+        end
+        title(sprintf('cycle %d: S at CURRENT location (x_N,y_N) - banded regions | Nwin=%d, t0=%d | S_{THR}=%.2f', ...
+              it, Nw, t0_recent, SParams.S_THR));
 
         hold on;
         % ---- orange S = 2 boundary line on top ----
@@ -1817,7 +1879,7 @@ for it = itStart:cycles
 
         hold off;
         drawnow;
-        save_cycle_figure(figS,    "banded_S_field", it, KICK_MODE);
+        save_cycle_figure(figS,    "banded_S_field", it, RUN_TAG);
 
         % ---- S-field at CURRENT (FINAL) locations: standalone heatmap ----
         if ~isempty(Sfine_final)
@@ -1850,7 +1912,7 @@ for it = itStart:cycles
 
             hold off;
             drawnow;
-            save_cycle_figure(figSF,   "continuous_S_field", it, KICK_MODE);
+            save_cycle_figure(figSF,   "continuous_S_field", it, RUN_TAG);
         end
 
         % ---- 3-PANEL HISTOGRAM of S distribution per cycle ----
@@ -1874,7 +1936,7 @@ for it = itStart:cycles
                       'LabelHorizontalAlignment','left');
             end
             xline(SParams.S_THR, '-', 'Color',[0 0 0], 'LineWidth',1.4, ...
-                  'Label','S=2.0 threshold','LabelHorizontalAlignment','left');
+                  'Label',sprintf('S_{THR}=%.2f', SParams.S_THR),'LabelHorizontalAlignment','left');
             xlim([0 2.0]); grid on;
             xlabel('S level'); ylabel('pixel count');
             title(sprintf('Low-stretch (0 <= S <= 2.0)  n=%d', numel(seg1)));
@@ -1945,7 +2007,7 @@ for it = itStart:cycles
             hb(2).FaceColor = [0.95 0.55 0.10];   % yellow-side -> orange bar
             hold on;
             xline(SParams.S_THR, '-', 'Color',[0 0 0], 'LineWidth',1.4, ...
-                  'Label','S=2.0','LabelHorizontalAlignment','left');
+                  'Label',sprintf('S_{THR}=%.2f', SParams.S_THR),'LabelHorizontalAlignment','left');
             xlim([0 2.0]); grid on;
             xlabel('S level'); ylabel('pixel count');
             title(sprintf('S<=2 by color in the OLD blue-yellow map  teal=%d  yellow-spill=%d', ...
@@ -1976,7 +2038,7 @@ for it = itStart:cycles
             hb5(2).FaceColor = [0.95 0.55 0.10];   % yellow-side -> orange bar
             hold on;
             xline(SParams.S_THR, '-', 'Color',[0 0 0], 'LineWidth',1.4, ...
-                  'Label','S=2.0','LabelHorizontalAlignment','right');
+                  'Label',sprintf('S_{THR}=%.2f', SParams.S_THR),'LabelHorizontalAlignment','right');
             xlim([2.0 cax_hi]); grid on;
             xlabel('S level'); ylabel('pixel count');
             title(sprintf('2.0<S<=%.1f by color in the OLD blue-yellow map  yellow=%d  blue-spill=%d', ...
@@ -1987,7 +2049,7 @@ for it = itStart:cycles
             sgtitle(sprintf('Cycle %d: S-level distributions  (total valid=%d)  log-caxis=[%.2f, %.2f]', ...
                     it, numel(Svals), cax_lo, cax_hi), 'FontWeight','bold');
             drawnow;
-            save_cycle_figure(figH,    "S_histograms", it, KICK_MODE);
+            save_cycle_figure(figH,    "S_histograms", it, RUN_TAG);
 
             % ---- PER-CYCLE BLOB MAP (mirrors final blob figure 7001) ----
             figBlob = figure(fignum(FIG_OFFSET + 8000, it, KEEP_FIGS_PER_CYCLE)); clf;
@@ -2070,7 +2132,7 @@ for it = itStart:cycles
                 end
             end
             hold off; drawnow;
-            save_cycle_figure(figBlob, "blob_map", it, KICK_MODE);
+            save_cycle_figure(figBlob, "blob_map", it, RUN_TAG);
 
         end
     else
@@ -2118,7 +2180,7 @@ for it = itStart:cycles
 
             % BANDED DOTS: each dot colored by its S-band
             if SHOW_DOTS_ON_S_FIELD
-                plot_banded_dots([xyLow; xyHigh], [sLow; sHigh], dot_cmap);
+                plot_banded_dots([xyLow; xyHigh], [sLow; sHigh] * (SParams.S_THR_FIXED / SParams.S_THR), dot_cmap);
             end
 
             % the probe counts belong in the title only when the probes are
@@ -2134,7 +2196,7 @@ for it = itStart:cycles
 
             hold off;
             drawnow;
-            save_cycle_figure(figC,    "S_on_kick_drift", it, KICK_MODE);
+            save_cycle_figure(figC,    "S_on_kick_drift", it, RUN_TAG);
         end
 
         % store for next cycle comparison
@@ -2162,27 +2224,6 @@ for it = itStart:cycles
                              cmap_blue_yellow, BANDFIG, MODE_TAG, bfFolder);
         end
         clear bfPic_ bfY0_ bfk_
-    end
-
-    % ============ FIGURE: ZOOM PROBE GRIDS ============
-    % One figure per window, gated only by ZOOM.ENABLE: the probes are
-    % measured directly at their own positions, so this needs neither the
-    % dot pipeline nor the S-field lattice and stays exact whatever
-    % FIELD_STEP is set to.
-    if ZOOM.ENABLE && ~isempty(ZOOM.WINDOWS)
-        for wIdx = 1:size(ZOOM.WINDOWS, 1)
-            [nKeptZ, figZ, nTotZ, spZ] = zoom_probe_figure( ...
-                fignum(FIG_OFFSET + 9000 + 100*wIdx, it, KEEP_FIGS_PER_CYCLE), ...
-                sprintf('Cycle %d: zoom probe grid %d', it, wIdx), ...
-                stage2_img, ZOOM.WINDOWS(wIdx,:), ZOOM, ...
-                dp_x_hist, row0, Tau, rows, cols, t0_recent, Nw, ...
-                dot_cmap, dot_band_labels, ...
-                sprintf('cycle %d zoom %d', it, wIdx));
-
-            save_cycle_figure(figZ, sprintf("zoom_probes_w%d", wIdx), it, KICK_MODE);
-            fprintf('  zoom %d: %d of %d probes in band (spacing %d px)\n', ...
-                    wIdx, nKeptZ, nTotZ, spZ);
-        end
     end
 
     % ---- CHECKPOINT after this cycle (saves only; changes nothing) ----
@@ -2282,8 +2323,8 @@ xlabel('cycle');
 % fraction of valid S-field pixels = ((# of valid pixels S <= 2)/valid
 % pixels) + ((# of valid pixels S > 2)/valid pixels) = 1
 ylabel('fraction of valid S-field pixels'); %Out of all the start-pixels where we computed S, what percent are low-stretch (or high-stretch)
-title(sprintf('Area fractions from S-field: low stretch S<=%.2f, stretched S>%.2f', SParams.S_THR, SParams.S_THR));
-legend('low stretch (S<=2)','stretched (S>2)','Location','best');
+title(sprintf('Area fractions from S-field: low stretch %s, stretched above it', S_RULE_TXT));
+legend(['low stretch (' S_RULE_TXT ')'], 'stretched (above it)', 'Location','best');
 
 % ===================== EXTRA FIGURES: AREA + BLOBS vs CYCLE =====================
 
@@ -2296,8 +2337,8 @@ plot(1:cycles, frac_blue,  'o-','LineWidth',1.4); hold on;
 plot(1:cycles, frac_yellow,'o-','LineWidth',1.4);
 grid on; ylim([0 1]);
 xlabel('cycle'); ylabel('area fraction (within valid S-field)');
-title('Total area fraction: low stretch (S<=2) vs stretched (S>2)');
-legend('low stretch (S<=2)','stretched (S>2)','Location','best');
+title(['Total area fraction: low stretch (' S_RULE_TXT ') vs stretched']);
+legend(['low stretch (' S_RULE_TXT ')'], 'stretched (above it)', 'Location','best');
 
 nexttile;
 plot(1:cycles, area_blue_px,  'o-','LineWidth',1.4); hold on;
@@ -2311,14 +2352,14 @@ legend('low-stretch area','stretched area','Location','best');
 % ============ FIGURE: purple transition area vs cycle ============
 figure(FIG_OFFSET + 6300); clf;
 set(gcf,'Color','w','Position',[120 80 900 420], ...
-    'Name', sprintf('Dropped below S<=%.2f (same material) vs cycle', SParams.S_THR));
+    'Name', sprintf('Dropped into %s (same material) vs cycle', S_RULE_PLAIN));
 tiledlayout(1,2,'TileSpacing','compact','Padding','compact');
 
 nexttile;
 plot(1:cycles, y2b_frac, 'o-','LineWidth',1.5,'Color',C.purple);
 grid on;
 xlabel('cycle'); ylabel('fraction of valid pixels');
-title(sprintf('Material that fell to S<=%.2f (was >%.2f)', SParams.S_THR, SParams.S_THR));
+title(sprintf('Material that fell into %s (was above it)', S_RULE_TXT));
 
 nexttile;
 plot(1:cycles, y2b_area_px, 'o-','LineWidth',1.5,'Color',C.purple);
@@ -2336,10 +2377,43 @@ plot(1:cycles, total_low_blob_area_px_fullres, 'o-', 'LineWidth', 1.6);
 grid on;
 xlabel('cycle');
 ylabel('total area of all low-stretch blobs (pixels)');
-title(sprintf('All low-stretch blobs total area vs cycle  (S \\leq %.2f)', SParams.S_THR));
+title(sprintf('All low-stretch blobs total area vs cycle  (%s)', S_RULE_TXT));
 legend('all low-stretch blobs total area', 'Location','best');
 
 drawnow;
+
+% ===================== RULE_CMP: both rules against cycle =====================
+if RULE_CMP.ENABLE && any(isfinite(cmp_frac(:)))
+    figure(FIG_OFFSET + 6460); clf;
+    set(gcf, 'Color', 'w', 'Position', [140 100 1300 480], ...
+        'Name', 'Low-stretch share and blob count: S <= 2 vs S <= S_drift');
+    tiledlayout(1, 2, 'TileSpacing', 'compact', 'Padding', 'compact');
+    Nc_ = (1:cycles)';
+    lgF_ = sprintf('S \\leq %.2f', SParams.S_THR_FIXED);
+    nexttile;
+    semilogy(Nc_, cmp_frac(:,1), 'o-', 'Color', C.orange, 'LineWidth', 1.6); hold on;
+    semilogy(Nc_, cmp_frac(:,2), 's-', 'Color', C.blue,   'LineWidth', 1.6);
+    grid on; xlabel('cycle'); ylabel('low-stretch share of the frame');
+    legend(lgF_, 'S \leq S_{drift}(N_w)', 'Location', 'best');
+    title(sprintf('%s: the same S-field, two rules (Nwin = %d)', KICK_MODE, SParams.Nwin));
+    nexttile;
+    semilogy(Nc_, cmp_nblobs(:,1), 'o-', 'Color', C.orange, 'LineWidth', 1.6); hold on;
+    semilogy(Nc_, cmp_nblobs(:,2), 's-', 'Color', C.blue,   'LineWidth', 1.6);
+    grid on; xlabel('cycle'); ylabel(sprintf('low-stretch blobs (%d-connected)', SParams.BLOB_CONN));
+    legend(lgF_, 'S \leq S_{drift}(N_w)', 'Location', 'best');
+    title('Number of low-stretch blobs');
+    drawnow;
+
+    fprintf('\nBoth rules on the same S-field (low-stretch share of the frame, blob count):\n');
+    fprintf('  %-5s | %-8s %-9s %-7s | %-8s %-9s %-7s\n', 'cycle', 'S_THR', 'share', 'blobs', 'S_drift', 'share', 'blobs');
+    for q_ = find(isfinite(cmp_frac(:,1)))'
+        fprintf('  %-5d | %-8.2f %-9.4f %-7d | %-8.2f %-9.4f %-7d\n', q_, cmp_thr(q_,1), cmp_frac(q_,1), ...
+                cmp_nblobs(q_,1), cmp_thr(q_,2), cmp_frac(q_,2), cmp_nblobs(q_,2));
+    end
+    cycleData.rule_cmp = struct('thr', cmp_thr, 'frac', cmp_frac, 'nblobs', cmp_nblobs, ...
+        'columns', {{'fixed', 'drift'}});
+    clear Nc_ lgF_ q_
+end
 
 % ===================== NEW FIGURES: exponential/log decay starting at the actual intersection cycle =====================
 % We find where frac_blue and frac_yellow intersect.
@@ -2639,9 +2713,9 @@ if ~isempty(haveB)
         if q > nC - ncH, xlabel('blob area (px^2)'); end
         if mod(q-1, ncH) == 0, ylabel('number of blobs'); end
     end
-    sgtitle(sprintf(['Low-stretch (S \\leq %.1f) blob-area distribution per cycle' ...
+    sgtitle(sprintf(['Low-stretch (%s) blob-area distribution per cycle' ...
                      '   |   shared log bins, dashed line = median'], ...
-                    SParams.S_THR), 'FontWeight','bold');
+                    S_RULE_TXT), 'FontWeight','bold');
 
     fprintf('\nLow-stretch blob-area distribution:\n');
     fprintf('  %-6s %-8s %-9s %-9s %-11s %-11s %s\n', ...
@@ -2679,7 +2753,7 @@ if LAG.ENABLE && any(lag_valid)
     colormap(gca, cmap_blue_yellow); colorbar;
     apply_log_S_cmap(gca, SParams.S_CLIP_MAX);
     contour(linspace(1,cols,size(Sst,2)), linspace(1,rows,size(Sst,1)), ...
-            Sst, [SParams.S_THR SParams.S_THR], 'LineColor', C.orange, 'LineWidth',1.5);
+            Sst, s_rule_thr(SParams, itL, Tau) * [1 1], 'LineColor', C.orange, 'LineWidth',1.5);
     title(sprintf(['S at SEED position, N=%d, on img0  |  seed spacing %d px' ...
                    '  |  low fraction %.4f'], ...
                   itL, LAG.STEP, haz_f(itL)));
@@ -2889,20 +2963,25 @@ if LAG.ENABLE && ~isempty(haveR)
     % is steepest.
     nexttile;
     allSp = double(vertcat(reent_Sprev_hist{haveR}));
-    upperS = max(SParams.S_THR + 0.5, min(max(allSp), 8));
-    histogram(allSp, linspace(SParams.S_THR, upperS, 61), ...
+    if strcmp(SParams.S_RULE, 'drift')   % stored as S_{N-1} / S_drift(N-1): threshold 1
+        thrRef_ = 1;  shell_ = 1.25;  spName_ = 'S_{N-1} / S_{drift}(N-1)';
+    else
+        thrRef_ = SParams.S_THR_FIXED;  shell_ = SParams.S_THR_FIXED + 0.5;  spName_ = 'S';
+    end
+    upperS = max(shell_, min(max(allSp), 4 * thrRef_));
+    histogram(allSp, linspace(thrRef_, upperS, 61), ...
               'FaceColor',[0.30 0.55 0.85], 'EdgeColor','none', ...
               'Normalization','probability');
     hold on;
     xline(median(allSp), '--', sprintf('median %.3f', median(allSp)), ...
           'Color', C.ink, 'LineWidth',1.4, 'LabelVerticalAlignment','top');
     grid on;
-    xlabel('S at N-1 of a parcel that re-entered at N');
+    xlabel(sprintf('%s at N-1 of a parcel that re-entered at N', spName_));
     ylabel('share of re-entry events');
     title({sprintf('Where re-entrants come from  (n = %d, cycles %d-%d)', ...
                    numel(allSp), haveR(1), haveR(end)), ...
-           sprintf('%.0f%% from S \\leq %.1f  --  bounded by S_{THR}\\cdot\\sigma_{max}(J_N)', ...
-                   100*mean(allSp <= SParams.S_THR + 0.5), SParams.S_THR + 0.5)}, ...
+           sprintf('%.0f%% from %s \\leq %.2f  --  bounded by S_{THR}\\cdot\\sigma_{max}(J_N)', ...
+                   100*mean(allSp <= shell_), spName_, shell_)}, ...
           'FontSize', 9);
 
     % --- (2) dwell: do re-entrants churn straight back out? ---
@@ -2960,11 +3039,11 @@ if LAG.ENABLE && ~isempty(haveR)
     end
 
     fprintf('\nRe-entry: S at N-1 of re-entrants, per cycle\n');
-    fprintf('  %-5s %-8s %-8s %-8s %-8s %s\n','N','n','median','p10','p90','<= S_THR+0.5');
+    fprintf('  %-5s %-8s %-8s %-8s %-8s %s\n','N','n','median','p10','p90',sprintf('<= %.2f', shell_));
     for q = haveR
         v = double(reent_Sprev_hist{q});
         fprintf('  %-5d %-8d %-8.3f %-8.2f %-8.2f %.1f%%\n', q, numel(v), median(v), ...
-                pct_nt(v,10), pct_nt(v,90), 100*mean(v <= SParams.S_THR + 0.5));
+                pct_nt(v,10), pct_nt(v,90), 100*mean(v <= shell_));
     end
     fprintf('\nRe-entry measured three ways (fraction of frame)\n');
     fprintf('  %-5s %-10s %-10s %-10s %-14s %s\n', ...
@@ -3030,6 +3109,7 @@ end
 step_fin  = SParams.FIELD_STEP;
 cellA_fin = step_fin^2;
 
+SParams.S_THR = s_rule_thr(SParams, Nw_fin, Tau);   % the final window's threshold (S_RULE)
 valid_fin     = maskCfin & isfinite(Scfin);
 low_mask_fin  = valid_fin & (Scfin <= SParams.S_THR);
 high_mask_fin = valid_fin & (Scfin >  SParams.S_THR);
@@ -3147,6 +3227,7 @@ fid = fopen(blobSummaryName,'w');
 fprintf(fid,'FINAL LOW-STRETCH BLOB SUMMARY\n');
 fprintf(fid,'Simulation: cycles=%d | Nwin=%d | S_THR=%.2f\n', ...
         cycles, Nw_fin, SParams.S_THR);
+fprintf(fid,'Low-stretch rule: %s (%s; S_THR above is the final window''s)\n', SParams.S_RULE, S_RULE_PLAIN);
 fprintf(fid,'Image size: %d rows x %d cols\n\n', rows, cols);
 fprintf(fid,'Global:\n');
 fprintf(fid,'  Total valid pixels  : %d\n',         tot_valid);
@@ -3619,7 +3700,7 @@ if AN.ENABLE
     an_BR = cell(1, 3);  an_BR{an_me} = an_br;
     for m_ = 1:3
         if m_ == an_me, continue; end
-        fn_ = ['full_cycle_data_' an_modes{m_} '.mat'];
+        fn_ = ['full_cycle_data_' an_modes{m_} RULE_SFX '.mat'];
         if exist(fn_, 'file') == 2
             try
                 t_ = load(fn_, 'an_br');
@@ -3724,7 +3805,7 @@ if AN.ENABLE
         an_P2{an_me} = struct('pool', an_pool, 'h_re', an_h_re, 'h_ex', an_h_ex);
         for m_ = 1:3
             if m_ == an_me, continue; end
-            fn_ = ['full_cycle_data_' an_modes{m_} '.mat'];
+            fn_ = ['full_cycle_data_' an_modes{m_} RULE_SFX '.mat'];
             if exist(fn_, 'file') == 2
                 try
                     t_ = load(fn_, 'an_part2');
@@ -3929,6 +4010,9 @@ if AN.ENABLE
     end
 end
 
+cycleData.S_THR_hist = S_THR_hist;           % the S-field threshold of every cycle
+cycleData.S_RULE     = SParams.S_RULE;
+
 %% ==================== BANDFIG: figures C and D, checks, save ====================
 if BANDFIG.ENABLE
     bfOut = bandfig_finish(bf, BANDFIG, BRANCH, MODE_TAG, bfFolder, KICK_MODE, randomSeed, ...
@@ -3962,6 +4046,7 @@ summaryFigs = { ...
     6100, 'area_fraction_and_pixels_vs_cycle'; ...
     6300, 'magenta_transition_area_vs_cycle';  ...
     6400, 'total_blob_area_vs_cycle';          ...
+    6460, 'rule_compare_vs_cycle';             ...
     6500, 'low_stretch_decay_log_fit';         ...
     6600, 'coherence_length_xi';               ...
     6700, 'hazard_rate_and_fluxes';            ...
@@ -4001,12 +4086,12 @@ for q = 1:size(summaryFigs, 1)
     if isempty(fh)
         continue;               % switched off, or no data to draw this run
     end
-    fname = sprintf('fig%d_%s_%s.fig', summaryFigs{q,1}, summaryFigs{q,2}, KICK_MODE);
+    fname = sprintf('fig%d_%s_%s.fig', summaryFigs{q,1}, summaryFigs{q,2}, RUN_TAG);
     savefig(fh(1), fullfile(sumFolder, fname));
     nSaved = nSaved + 1;
 end
 fprintf('Saved %d summary figures to %s/  (file names end in _%s.fig)\n', ...
-        nSaved, sumFolder, KICK_MODE);
+        nSaved, sumFolder, RUN_TAG);
 
 fprintf('All figures generated.  %s written.\n', blobSummaryName);
 
@@ -4015,104 +4100,6 @@ if RUN.STAGE3, kd3_main(S3); end
 kd3_style_undo_hint();
 
 % ====================== Local functions (end of file) ======================
-
-function [nKept, fig, nTot, spacing] = zoom_probe_figure(figNo, figName, frameImg, win, ZOOM, ...
-                                   dp_hist, row0, Tau, H, W, t0, Nw, ...
-                                   dot_cmap, dot_band_labels, titleExtra)
-% Fixed-lattice probe map over one zoom window.
-%
-% Probes sit on a regular lattice inside the window -- the same
-% screen positions every cycle and every run. S is measured exactly at each
-% probe (backward integration to the initial condition, then the forward
-% monodromy, via the same S_at_final_positions the S-field lattice uses), so
-% nothing here is read off an interpolated field.
-%
-% A probe is drawn only if dot_band_index puts it in a band, i.e. only if
-% S <= 3.0. Everything above that, and any non-finite S, is simply absent --
-% which is the point: what remains is the set meeting the criterion.
-
-r0 = win(1); c0 = win(2); hgt = win(3); wid = win(4);
-
-% optional 5th column: this window's own probe spacing
-if numel(win) >= 5 && isfinite(win(5)) && win(5) >= 1
-    spacing = round(win(5));
-else
-    spacing = ZOOM.SPACING;
-end
-
-% ---- clamp the window into the frame: show the area picked, do not wrap ----
-% A window running past the edge used to wrap on the torus, which pasted the
-% far side of the frame onto the near side. Asking for 1980x1980 on a
-% 1920x1920 frame put rows 1921-2740 back at rows 1-820, so the bottom of the
-% picture appeared sliced off and stacked on top. The window is a plain
-% rectangle of the frame now: the requested size is capped at the frame, and
-% the origin is pulled back so the whole extent fits inside it.
-r0o = r0; c0o = c0; hgto = hgt; wido = wid;
-hgt = max(1, min(hgt, H));
-wid = max(1, min(wid, W));
-r0  = max(1, min(r0, H - hgt + 1));
-c0  = max(1, min(c0, W - wid + 1));
-if any([r0o c0o hgto wido] ~= [r0 c0 hgt wid])
-    warning(['zoom window [%d %d %d %d] does not fit in the %dx%d frame; ' ...
-             'using [%d %d %d %d].'], ...
-            r0o, c0o, hgto, wido, H, W, r0, c0, hgt, wid);
-end
-
-ry = r0 : spacing : (r0 + hgt - 1);
-cx = c0 : spacing : (c0 + wid - 1);
-[CX, RY] = meshgrid(cx, ry);
-
-% 1-based display coords -> 0-based dynamics coords. The clamp above puts
-% these in [0, H-1] and [0, W-1] already, so no wrapping is needed.
-S = S_at_final_positions(RY(:)-1, CX(:)-1, t0, Nw, dp_hist, Tau, row0);
-
-band  = dot_band_index(S);
-nKept = nnz(band > 0);
-nTot  = numel(S);
-
-% window-local coordinates, so the axes read 1..wid and 1..hgt
-xloc = CX(:) - c0 + 1;
-yloc = RY(:) - r0 + 1;
-
-fig = figure(figNo); clf;
-set(fig, 'Color','w', 'Position',[80 60 950 950], 'Name', figName);
-
-if ZOOM.SHOW_IMAGE && ~isempty(frameImg)
-    imshow(frameImg(r0:r0+hgt-1, c0:c0+wid-1, :), []);
-    hold on;
-else
-    hold on;
-    axis ij image;
-    xlim([0.5, wid+0.5]);  ylim([0.5, hgt+0.5]);
-    set(gca, 'Color', [0.12 0.12 0.12]);
-end
-
-hLeg = gobjects(0);  lblLeg = {};
-for b = 1:size(dot_cmap,1)
-    sel = (band == b);
-    if any(sel)
-        h = plot(xloc(sel), yloc(sel), '.', ...
-                 'MarkerSize', ZOOM.MARKER, 'Color', dot_cmap(b,:));
-        hLeg(end+1)   = h;                          %#ok<AGROW>
-        lblLeg{end+1} = sprintf('%s  (n=%d)', ...
-                                dot_band_labels{b}, nnz(sel));  %#ok<AGROW>
-    end
-end
-
-axis image off;
-if ~isempty(hLeg)
-    legend(hLeg, lblLeg, 'Location','eastoutside', 'FontSize', 9, ...
-           'TextColor', [0 0 0]);
-end
-
-% two lines: a single line of this gets clipped by the figure toolbar
-title({sprintf('%s  |  rows %d-%d, cols %d-%d  (%d x %d px)', ...
-               titleExtra, r0, r0+hgt-1, c0, c0+wid-1, hgt, wid), ...
-       sprintf('probe spacing %d px  |  %d of %d probes in band', ...
-               spacing, nKept, numel(S))}, 'FontSize', 10);
-hold off;
-drawnow;
-end
 
 function [xi_r, xi_x, xi_y, R2fit] = coherence_length(Sc, mask, step, maxLagPx)
 % Coherence length of log S: the separation at which the spatial
@@ -4677,9 +4664,8 @@ function [S, Sprev, M4] = S_at_final_positions(y, x, t0, Nw, dp_hist, Tau, row0)
 % BACKWARD Nw steps to its initial condition, then run the forward monodromy
 % along that orbit. Vectorised over a column of points.
 %
-% Shared by the S-field lattice sweep and the zoom probe grids so that both
-% measure S the same way -- exactly, at the point asked for, with nothing
-% interpolated from a field.
+% Used by the S-field lattice sweep: S is measured exactly at the point asked
+% for, with nothing interpolated from a field.
 T = numel(dp_hist);
 y = double(y(:)); x = double(x(:));
 
@@ -6009,8 +5995,10 @@ for k = 1:3
     title(ax, sprintf('%s band, every cycle stacked', nm), 'FontSize', 12);
 end
 if lowOnly
+    rule_txt_ = sprintf('S <= %g', thr);
+    if isfield(P, 'S_RULE_TXT'), rule_txt_ = P.S_RULE_TXT; end
     bandfig_suptitle(f, sprintf(['%s kicks: amount of each band in each %d-px strip, every cycle stacked ' ...
-                     '(cycle 0 at the bottom) - only the low-stretch material (S <= %g)'], tag, P.BIN, thr));
+                     '(cycle 0 at the bottom) - only the low-stretch material (%s)'], tag, P.BIN, rule_txt_));
     fn = sprintf('bands_stacked_low_stretch_%s_cycles000-%03d.png', tag, C);
 else
     bandfig_suptitle(f, sprintf(['%s kicks: amount of each band in each %d-px strip, every cycle stacked ' ...
@@ -6143,7 +6131,8 @@ for m = 1:2
     if strcmp(modes{m}, mode)
         mp{m} = struct('fine', bf.fine, 'xc', bf.xc, 'NSUB', P.NSUB, 'cusps', {bf.cusps});
     else
-        fn = ['full_cycle_data_' modes{m} '.mat'];
+        sfx_ = '';  if isfield(P, 'FILE_SFX'), sfx_ = P.FILE_SFX; end
+        fn = ['full_cycle_data_' modes{m} sfx_ '.mat'];
         if exist(fn, 'file') == 2
             try
                 t_ = load(fn, 'bandfig_maps');
@@ -8374,7 +8363,7 @@ for t = 1:T - 1                                            % runs of consecutive
     ib = first(t + 1) + (0:cnt(t + 1) - 1).';
     ov = (sx(ib).' <= ex(ia) + 1) & (sx(ia) <= ex(ib).' + 1);
     [i, j] = find(ov);
-    E{t} = [ia(i(:)), ib(j(:))];       % (:): with one run at moment t, ov is a row and find returns rows
+    E{t} = [reshape(ia(i), [], 1), reshape(ib(j), [], 1)];
 end
 iE = find(ex == nb);  iS = find(sx == 1);                  % the seam: strip nb touches strip 1
 if ~isempty(iE) && ~isempty(iS)
@@ -14346,4 +14335,17 @@ C = kd3_palette();
 if nargin < 2, loc = 'best'; end
 lg = legend(ax, 'Location', loc, 'Box', 'off');
 set(lg, 'TextColor', C.ink, 'FontSize', 9.5);
+end
+
+function thr = s_rule_thr(SP, N, Tau)
+% Low-stretch threshold for an S that covers N cycles (SP.S_RULE):
+%   'fixed' -> SP.S_THR_FIXED (2.0);
+%   'drift' -> S_drift(N) = (sqrt(4 + (N*Tau)^2) + N*Tau)/2, the largest
+%              singular value of the free-flight stability matrix [1 N*Tau; 0 1]
+%              (every kick slope zero). S_drift(0) = 1, S_drift(3) = 2 at Tau = 0.5.
+if strcmp(SP.S_RULE, 'drift')
+    thr = (sqrt(4 + (N*Tau).^2) + N*Tau) / 2;
+else
+    thr = SP.S_THR_FIXED;
+end
 end
