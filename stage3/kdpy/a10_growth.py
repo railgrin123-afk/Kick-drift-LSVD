@@ -859,8 +859,8 @@ def _medname(a):
 
 def fig_a(plt, A, cfg, prm, mode):
     a = A[mode]; N = a['N']; sd = sdrift(N, prm.Tau); im = a['i_med']; w = a['fit_win']
-    ttl = ('%s: %s S at cycle %d is %.3g, free flight %.3g; e^(%.3f N) fits it over cycles %d-%d'
-           % (mode.capitalize(), _medname(a), a['C'], np.exp(a['pct_mean'][im, -1]), sd[-1], a['med_lam'], w[0], w[1]))
+    ttl = ('%s: %s S at cycle %d is %.3g, free flight %.3g; exponential rate fitted over cycles %d-%d: %.3f per cycle'
+           % (mode.capitalize(), _medname(a), a['C'], np.exp(a['pct_mean'][im, -1]), sd[-1], w[0], w[1], a['med_lam']))
     f, ax = _fig(plt, ttl, _sub(a)); ax.set_yscale('log')
     cols = steps(a['pct'].size); ef = np.exp(a['med_lam_c'] + a['med_lam'] * N)
     if not a['one_run']:

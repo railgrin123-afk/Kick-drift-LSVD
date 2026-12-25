@@ -35,6 +35,30 @@ stage3/kdpy/
                             twin of the MATLAB kd3_a11_* block
 ```
 
+### Paper 1 tests (A12, A13; MATLAB only)
+
+Status: A12 and A13 were run in GNU Octave 8.4 before the changes listed below (see the file header); the current code has only been parsed, and none of it has been run in MATLAB.
+
+`S3.PAPER1 = true` (run 7 in the header of `matlab/kick_drift_stage3.m`) runs A10, A12, A13 and A11 and nothing else of Stage 3. `matlab/SVD_usuage.m` is the same file with CRLF line endings; `matlab/SVD_usuage_before_paper1.m` is the version before this change.
+
+- **A12**: what sets how long a branch stays visible: stretch at birth, birth time or S / S_drift(t)? Scored on seeds the fit never saw.
+- **A12, choice of S**: S = `S3.A12_S_TRY` (2) is "supported" only when it lies in the 95 % interval of the best split, is not worse than that split by more than 10 % of its R^2 on unseen seeds, predicts there by itself (R^2 interval above 0), and branches at or below it live longer.
+- **A13**: does a fold's brightness follow its stretch at birth or its stretch now? For the fold alone and for what is counted in a strip.
+
+Changed after the Octave runs: the last two conditions of the S = 2 rule; the A12b bars (whole seeds resampled instead of Wilson); the titles of A10a, A12d and A12e; a lone fold is now followed from its first moment (`kd3_a13_seed`, so A13 files made earlier are computed again).
+
+Quick try, not for the paper (put these after the "Paper 1 tests" settings block):
+
+```matlab
+S3.P1_JOBS = {'A12', 'A13'};
+S3.A12_SEEDS = 5000:5009;
+S3.A13_SEEDS = 5000:5009;
+S3.P1_MAKE_RUNS = false;
+S3.FOLDER = 'figures_stage3_quicktest';
+```
+
+The real run uses the settings as saved (seeds 2000:2039). A stopped run continues from the last finished seed of A12 and A13. A10 and A11 use seeds 0-4, which were also used during development.
+
 ### A11 (S* against birth time), stand-alone
 
 Status: untested; only static checks were run (`py_compile` here, Octave `__parse_file__` for the MATLAB block).

@@ -34,6 +34,13 @@
 %          linear-t competitor, per-window S*, a seed bootstrap and leave-one-seed-out, and a
 %          model-light alignment score. From the run files only; only with S3.A11_ONLY (run 6).
 %          Status: untested; only static checks were run.
+%      A12 what sets how long a branch stays visible: stretch at birth, birth time or S / S_drift?
+%          Scored on seeds the fit never saw; the stretch with even odds of a long life; and the
+%          value of S that best splits short from long lives, against S = 2, for every threshold
+%          and strip width. Simulates its own bands (run 7).
+%      A13 does a fold's brightness follow its stretch at birth or its stretch now? The fold alone
+%          and what is counted in a strip. Simulates its own lines, with a smooth (cubic spline)
+%          kick through the same pixel values, because a fold's curvature needs one (run 7).
 %      P1-P8 the eight figures of the review, one panel per figure.
 %    Our colours: kd3_palette and its helpers (copied at the very end), also used for the
 %    colour edits of the main part (dot_cmap, cmap_blue_yellow, band_cmap, contours, ...).
@@ -61,6 +68,17 @@
 %       S3.A11_SEEDS, modes without run files skipped with a note); fits, bootstrap, checks,
 %       A11_fits.csv, A11_table.csv and only the A11 figures. A full run (2) does not include A11.
 %       Status: untested; only static checks were run.
+%    7  THE PAPER 1 TESTS:  RUN.MAIN = false; RUN.STAGE3 = true; S3.PAPER1 = true;
+%       runs A10, A12, A13 and A11 one after the other (the six questions of the paper).
+%       A11 reads runs/annealed_seed<k>.mat; missing ones are simulated first (S3.P1_MAKE_RUNS).
+%       A12 or A13 alone: S3.PAPER1 = false; S3.A12_ONLY = true (or S3.A13_ONLY = true).
+%       One small file per seed is kept (runs_a12, runs_a13): a stopped run goes on where it was.
+%       Quick try first (not for the paper): S3.P1_JOBS = {'A12', 'A13'}; S3.A12_SEEDS = 5000:5009;
+%       S3.A13_SEEDS = 5000:5009; S3.P1_MAKE_RUNS = false; S3.FOLDER = 'figures_stage3_quicktest';
+%       Status: A12 and A13 were run in GNU Octave 8.4 and agree with separate Python code on seeds
+%       200-201 and 300-339; they have not been run in MATLAB. Seeds 2000-2039 were never looked at.
+%       Changed after that and only parsed, not run: the S_TRY verdict (kd3_a12_choice), the bars of
+%       A12b, the titles of A12d and A12e, and the following of a lone fold (kd3_a13_seed).
 %    RUN.MAIN = true runs the stage-2 script first, exactly as before; Stage 3 then runs
 %    after it (RUN.STAGE3). Stage 3 never reads the main run's results.
 %    Output: S3.FOLDER (figures_stage3/) in the folder MATLAB is in.
@@ -100,6 +118,9 @@
 %    A11a_<mode>_raw               A11b_<mode>_drift            A11c_<mode>_Sstar
 %    A11d_gamma_by_definition
 %    (A11 figures are drawn only by S3.A11_ONLY, run 6; S3.REPLOT_ONLY does not redraw them.)
+%    A12a_<mode>_life_vs_stretch   A12b_<mode>_same_stretch_other_time
+%    A12c_<mode>_best_predictor    A12d_<mode>_even_odds_stretch  A12e_<mode>_choice_of_S
+%    A13a_fold_alone_by_age        A13b_counted_by_age          A13c_birth_minus_now
 %    (A3 is drawn as P5-P7.)
 %  ----------------------------------------------------------------------
 %  (the stage-2 header, unchanged:)
@@ -153,8 +174,8 @@
 % ========================================================================
 
 clear;
-RUN.MAIN   = true;      % the stage-2 script, as before
-RUN.STAGE3 = false;     % the new analyses (they do not need the main run)
+RUN.MAIN   = false;     % the stage-2 script, as before
+RUN.STAGE3 = true;      % the new analyses (they do not need the main run)
 STYLE.BRIGHT_MAP = 'blues';   % brightness maps: 'blues' (as the drafts) or 'magma'
 kd3_style(STYLE);
 C = kd3_palette();     % the colours of every figure (kd3_palette at the end of the file)
@@ -787,6 +808,30 @@ S3.A11_BOOT     = 2000;       % seed-bootstrap resamples
 S3.A11_BOOT_RNG = 11;         % rng(S3.A11_BOOT_RNG, 'twister') before the bootstrap
 S3.A11_LNS_ROUND = 0.01;      % fit cells: same seed, record moment and ln S to this; 0 = every caustic alone
 S3.A11_POLISH   = 'primary';  % fminsearch polish after the Levenberg-Marquardt fit: 'primary' | 'all' | 'none'
+% ---- Stage 3: the Paper 1 tests (A10 + A11 + A12 + A13; run 7 in the header) ----
+S3.PAPER1         = true;       % true: run the Paper 1 tests and nothing else of Stage 3
+S3.P1_JOBS        = 'all';      % or a list in the order to run, e.g. {'A12', 'A13'}
+S3.P1_MAKE_RUNS   = true;       % A11 only: simulate the annealed run files it needs if missing
+% A12: what sets a branch's visible life?
+S3.A12_ONLY       = false;
+S3.A12_MODES      = {'annealed'};       % 'quenched' can be added; the sine kick has only one run
+S3.A12_SEEDS      = 2000:2039;          % seeds never used while the test was being developed
+S3.A12_CYCLES     = 36;
+S3.A12_BORN       = [0.5 30];           % births used (later ones could be cut off by the end)
+S3.A12_LONG       = 3;                  % "long-lived": visible for at least this many cycles
+S3.A12_LONG_ALL   = [2 3 4 5];          % the same with other cutoffs (secondary)
+S3.A12_WINDOWS    = [0.5 3; 3 6; 6 10; 10 15; 15 22; 22 30];   % birth windows of A12b
+S3.A12_S_EDGES    = [1 2 4 8 16 32 Inf];                       % stretch bins of A12a, A12b
+S3.A12_AFTER      = 3;                  % everything is scored again for births after this cycle
+S3.A12_S_TRY      = 2;                  % the low-stretch value to be judged against the best split
+S3.A12_BAND_SCALE = 1;                  % band thickness, times the drawn 47 px (try 0.5 and 2)
+S3.A12_BOOT       = 2000;               % resamples of whole seeds
+% A13: does a fold remember its stretch at birth?
+S3.A13_ONLY       = false;
+S3.A13_MEDIA      = {'base'};           % 'all' = base, quenched, halfK, dblK, halfxi, dblxi, rough, point
+S3.A13_SEEDS      = 2000:2039;
+S3.A13_DENS       = 128;                % rays per px on each launched line
+S3.A13_BOOT       = 5000;
 % ---- Stage 3: the main script's own constants, copied here (never retyped) ----
 S3.PHYS = struct('Tau', Tau, 'cols', cols, 'rows', rows, 'row0', row0, 'K', K, 'K_STD', K_STD, ...
                  'cf_x', cf_x, 'nJit', 0, 'kick_mode', KICK_MODE, 'run_seed', randomSeed);
@@ -7909,6 +7954,7 @@ function R = kd3_main(S3)
 % stage3_results.mat.
 tAll = tic;
 S3 = kd3_a7a9_defaults(S3);             % A7-A9 settings missing from an older settings block
+S3 = kd3_p1_defaults(S3);
 kd3_validate(S3);
 if ~isfolder(S3.FOLDER), mkdir(S3.FOLDER); end
 rfile = fullfile(S3.FOLDER, 'stage3_results.mat');
@@ -7926,6 +7972,22 @@ end
 if S3.EXTRA_FROM_RUNS                   % A7-A9 from the saved run files, no new simulation
     R = kd3_extra_from_runs(S3);
     fprintf('Stage 3 A7-A9 from the saved runs finished in %.1f min.\n', toc(tAll) / 60);
+    return;
+end
+if S3.PAPER1                            % the Paper 1 tests: A10, A11, A12, A13
+    R = [];
+    kd3_p1_all(S3);
+    fprintf('Paper 1 tests finished in %.1f min.\n', toc(tAll) / 60);
+    return;
+end
+if S3.A12_ONLY
+    R = kd3_a12_only(S3);
+    fprintf('Stage 3 A12 finished in %.1f min.\n', toc(tAll) / 60);
+    return;
+end
+if S3.A13_ONLY
+    R = kd3_a13_only(S3);
+    fprintf('Stage 3 A13 finished in %.1f min.\n', toc(tAll) / 60);
     return;
 end
 if isfield(S3, 'A10_ONLY') && S3.A10_ONLY   % A10 alone (growth laws): ln S from runs/*.mat where possible
@@ -13848,9 +13910,9 @@ C = kd3_palette();
 [a, why] = kd3_a10_get(R, mode);
 if ~isempty(why), T = kd3_missing(ax, ['A10a ' mode], why);  return; end
 N = a.N;  sd = kd3_a10_sdrift(N, S3.PHYS.Tau);  im = a.i_med;  w = a.fit_win;
-T = kd3_T(sprintf('%s: %s S at cycle %d is %.3g, free flight %.3g; e^{%.3f N} fits it over cycles %d-%d', ...
-          kd3_a10_mtext(mode), kd3_ternary(a.pct(im) == 50, 'median', sprintf('%g%%', a.pct(im))), a.C, ...
-          exp(a.pct_mean(im, end)), sd(end), a.med_lam, w(1), w(2)), kd3_a10_sub(a));
+T = kd3_T(sprintf(['%s: %s S at cycle %d is %.3g, free flight %.3g; exponential rate fitted over cycles %d-%d: ' ...
+          '%.3f per cycle'], kd3_a10_mtext(mode), kd3_ternary(a.pct(im) == 50, 'median', sprintf('%g%%', a.pct(im))), ...
+          a.C, exp(a.pct_mean(im, end)), sd(end), w(1), w(2), a.med_lam), kd3_a10_sub(a));
 if isempty(ax), return; end
 set(ax, 'YScale', 'log');
 np = numel(a.pct);  col = kd3_steps(np);
@@ -14371,7 +14433,7 @@ fprintf(['A11 (does S* move with birth time?): %s; seeds %s; windows %s; primary
         mat2str(S3.A11_WINDOWS), S3.A11_PRIMARY, numel(want), S3.A11_BOOT, S3.A11_BOOT_RNG);
 Z = struct('route', struct('why', 'needs annealed seed 0 with a run file holding band_thr20_w4', ...
                            'expected', NaN(1, 4), 'got', NaN(1, 4)), ...
-           'syn', NaN(1, 2), 'syn_why', 'needs annealed seed 0 in S3.A11_MODES and S3.A11_SEEDS', ...
+           'syn', NaN(2, 1), 'syn_why', 'needs annealed in S3.A11_MODES', ...
            'drop', zeros(0, 2), 'lim', NaN, 'Wmax', NaN, 'notes', {{}});
 A = struct();
 for mi = 1:numel(S3.A11_MODES)
@@ -14393,10 +14455,10 @@ for mi = 1:numel(S3.A11_MODES)
     if strcmp(mode, 'annealed') && any(M.seeds == 0) && any(strcmp(M.keys, 'band_thr20_w4'))
         Z.route = kd3_a11_route(M, fullfile(rd, 'annealed_seed0.mat'), S3, ph);
     end
-    if strcmp(mode, 'annealed') && any(M.seeds == 0)
+    if strcmp(mode, 'annealed')
         Z.syn = kd3_a11_synthetic(M, W, S3, ph);
         Z.syn_why = '';
-        fprintf('  A11-synthetic: recovered gamma %.3f (truth 0) and %.3f (truth 1)\n', Z.syn(1), Z.syn(2));
+        fprintf('  A11-synthetic: mean recovered gamma %.3f (truth 0) and %.3f (truth 1)\n', mean(Z.syn, 2, 'omitnan'));
     end
     A.(mode) = kd3_a11_mode(M, W, S3, ph);
     clear M
@@ -14799,21 +14861,25 @@ sr = out(1);  su = out(2);
 end
 
 function g = kd3_a11_synthetic(M, W, S3, ph)
-% A11-synthetic: the real (t, ln S) of annealed seed 0 in the used windows; outcomes drawn from the
-% model with k = 1.5, s0 = 3.3, f_j = 0.07, h_j = 0.45 and gamma = 0, then gamma = 1 (rng 12);
-% each fitted with the free model exactly as the data are (no polish). Returns both gammas.
-i0 = find(M.seeds == 0, 1);
-keep = M.sid == i0;
-M1 = struct('t', M.t(keep), 'lnS', M.lnS(keep), 'sid', ones(nnz(keep), 1), 'seeds', 0, 'nsub', M.nsub);
-Cc = kd3_a11_cells(M1, W, S3, ph);
-x = M1.lnS(Cc.in);  z = log(kd3_a10_sdrift(M1.t(Cc.in), ph.Tau));
+% A11-synthetic / A11-power: the real (t, ln S) of every annealed seed in the used windows; 20 sets
+% of outcomes drawn from the model with k = 1.5, s0 = 3.3, f_j = 0.07, h_j = 0.45 and gamma = 0, then
+% gamma = 1 (rng 12); the free fit of each (no polish). Returns 2 x 20 recovered gammas. (One draw on
+% one seed scatters by about +-0.7 around the truth, so a single draw cannot be held to a narrow
+% tolerance.)
+nrep = 20;  nW = size(W, 1);
+Cc = kd3_a11_cells(M, W, S3, ph);
+x = M.lnS(Cc.in);  z = log(kd3_a10_sdrift(M.t(Cc.in), ph.Tau));
 rng(12, 'twister');
-g = NaN(1, 2);  gt = [0 1];
+g = NaN(2, nrep);  gt = [0 1];
+lgt = @(p) log(p / (1 - p));
 for q = 1:2
     P = 0.07 + (0.45 - 0.07) ./ (1 + exp(1.5 * (x - 3.3 - gt(q) * z)));
-    y = accumarray(Cc.ic, double(rand(numel(x), 1) < P), [numel(Cc.n) 1]);
-    F = kd3_a11_fit(kd3_a11_data(Cc, y), 1, 'free', [], false);
-    if F.ok, g(q) = F.gamma; end
+    th0 = [log(1.5); 3.3; gt(q); lgt(0.07) * ones(nW, 1); lgt(0.38 / 0.93) * ones(nW, 1)];
+    for i = 1:nrep
+        y = accumarray(Cc.ic, double(rand(numel(x), 1) < P), [numel(Cc.n) 1]);
+        F = kd3_a11_fit(kd3_a11_data(Cc, y), ones(1, numel(M.seeds)), 'free', th0, false);
+        if F.ok, g(q, i) = F.gamma; end
+    end
 end
 end
 
@@ -14870,6 +14936,8 @@ elseif strcmp(m, 'rises') && strcmp(a, 'drift')
          '(the score compares only raw ln S and u)'];
 elseif strcmp(m, 'none')
     s = sprintf('alignment score %s; the model has no gamma interval', at.(a));
+elseif strcmp(a, 'none') || strcmp(m, 'undecided')
+    s = sprintf('alignment score %s, the model says %s: one of them is inconclusive, no contradiction', at.(a), m);
 else
     s = sprintf('alignment score DISAGREES with the model: the score %s, the model says %s', at.(a), m);
 end
@@ -14910,9 +14978,15 @@ end
 
 function K = kd3_a11_checks(K, R, S3, Z)
 src = 'A11';
-K = kd3_ck(K, 'A11-synthetic', ['free fit on outcomes drawn from the model (k 1.5, s0 3.3, f 0.07, h 0.45) ' ...
-           'at the real (t, ln S) of annealed seed 0: recovered gamma for truth 0 and 1'], [0 1], Z.syn, 0.25, ...
-           'abs', src, Z.syn_why, '');
+sm = mean(Z.syn, 2, 'omitnan').';  ss = std(Z.syn, 0, 2, 'omitnan').';
+K = kd3_ck(K, 'A11-synthetic', ['free fit on 20 sets of outcomes drawn from the model (k 1.5, s0 3.3, f 0.07, ' ...
+           'h 0.45) at the real (t, ln S) of every annealed seed: |mean recovered gamma - truth| in units of ' ...
+           'the scatter, truth 0 and 1'], 1, abs(sm - [0 1]) ./ ss, 0, 'le', src, Z.syn_why, ...
+           sprintf('mean gamma %.2f (truth 0) and %.2f (truth 1)', sm(1), sm(2)));
+K = kd3_ck(K, 'A11-power', ['scatter (sd) of the recovered gamma for truth 0 and 1 if records were independent ' ...
+           '(they are not: the real scatter over seeds is larger)'], [], ss, 0, 'info', src, Z.syn_why, ...
+           ['these windows and seeds ' kd3_ternary(max(Z.syn(1, :)) < min(Z.syn(2, :)), 'can at best', ...
+           'can NOT reliably') ' tell gamma = 0 from gamma = 1']);
 dn = '';
 if ~isempty(Z.drop)
     dn = ['dropped: ' strjoin(arrayfun(@(i) sprintf('%g-%g', Z.drop(i, 1), Z.drop(i, 2)), 1:size(Z.drop, 1), ...
@@ -15127,7 +15201,7 @@ ttl = sprintf('%s: %s; score raw %s, u %s, u - raw %s', mode, lowr, kd3_a11_ci(r
               kd3_a11_ci(r.score_u, r.score_u_ci), kd3_a11_ci(r.score_diff, dci));
 sub = sprintf(['%s, %s, %s caustic records, %s. Points: bins of %.2f with >= %d records (all seeds); bars: ' ...
                'binomial 95%% (caustic records treated as independent; see A11c for the seed bootstrap); lines: ' ...
-               'free fit (gamma = %.2f) at each window''s mean ln S_{drift}(t). Score: variance of (p - f_j)/(h_j - f_j) ' ...
+               'free fit (gamma = %.2f) at each window''s mean ln S_{drift}(t), dotted where the window has no drawn bin. Score: variance of (p - f_j)/(h_j - f_j) ' ...
                'across windows (per-window fit), mean over bins in >= 3 windows; [seed bootstrap 95%%]. %s'], ...
               mode, kd3_seeds_text(o.seeds), kd3_big(o.ncaus), kd3_keytext(o.primary), S3.A11_BIN, ...
               S3.A11_MIN_BIN, F.gamma, kd3_a11_tex(r.agree));
@@ -15151,7 +15225,11 @@ for j = 1:nW
              kd3_big(o.nj(j))), 1.2, 'MarkerSize', 4);
     lnS = xs + kd3_ternary(strcmp(which, 'raw'), 0, o.zbar(j));
     Pc = F.f(j) + (F.h(j) - F.f(j)) ./ (1 + exp(F.k * (lnS - F.s0 - F.gamma * o.zbar(j))));
-    kd3_plot(ax, xs, Pc, '-', col(j, :), '', 1.6);
+    ins = false(size(xs));
+    if any(ok), ins = xs >= min(Bx.lo(ok)) & xs <= max(Bx.lo(ok)) + o.bins.bin; end
+    Pin = Pc;  Pin(~ins) = NaN;  Pout = Pc;  Pout(ins) = NaN;
+    kd3_plot(ax, xs, Pin, '-', col(j, :), '', 1.8);
+    kd3_plot(ax, xs, Pout, ':', col(j, :), '', 1.0);      % beyond the window's data
     lnc = xc + kd3_ternary(strcmp(which, 'raw'), 0, o.zbar(j));
     Pb = F.f(j) + (F.h(j) - F.f(j)) ./ (1 + exp(F.k * (lnc - F.s0 - F.gamma * o.zbar(j))));
     for b = find(N(j, :) > 0)
@@ -15213,7 +15291,7 @@ set(ax, 'YScale', 'log');
 xlim(ax, [o.W(1, 1), o.W(end, 2)]);
 xlabel(ax, 'birth time t (cycles); points at the window middle');
 ylabel(ax, 'S* (where the chance has fallen halfway)');
-kd3_legend(ax, 'northwest');
+kd3_legend(ax, 'eastoutside');
 T.head = {'window from', 'window to', 'window middle', 'caustic records', 'S* (per-window fit)', 'S* 2.5%', ...
           'S* 97.5%', 'S_drift(middle)'};
 T.rows = rows;
@@ -15264,10 +15342,1148 @@ kd3_plot(ax, [1 1], [0 n + 1], ':', C.ink, 'H_{drift}: \gamma = 1', 1.6);
 set(ax, 'YTick', y, 'YTickLabel', lab, 'YDir', 'reverse', 'TickLabelInterpreter', 'none', 'FontSize', 7);
 ylim(ax, [0 n + 1]);
 xlabel(ax, '\gamma (free fit) with seed-bootstrap 95% interval');
-kd3_legend(ax, 'southeast');
+kd3_legend(ax, 'eastoutside');
 T.head = {'mode', 'definition', 'primary', 'gamma', 'gamma boot 2.5%', 'gamma boot 97.5%', ...
           'leave-one-seed-out gamma', 'logL raw - free', 'logL drift - free', 'logL linear-t - free', 'verdict'};
 T.rows = rows;
+end
+
+% ===================================================================== A12, A13 (Paper 1)
+% A12 what sets how long a branch stays visible: stretch at birth, birth time, or S / S_drift?
+% A13 does a fold's brightness follow its stretch at birth or its stretch now?
+% Both simulate what they need (no run files), keep one small file per seed in
+% S3.FOLDER/runs_a12 and runs_a13 (an interrupted run goes on where it stopped), and write
+% their own results: A12_results.mat, A13_results.mat, CSVs, checks and figures.
+% stage3_results.mat is neither read nor changed.
+
+function S3 = kd3_step(S3, step)
+% The STEP number at the top of the file, turned into the Stage 3 switches (0: nothing changes).
+if step == 0, return; end
+if ~any(step == 1:5), error('STEP must be 0, 1, 2, 3, 4 or 5.'); end
+off = {'CHECK_RUN', 'REPLOT_ONLY', 'EXTRA_FROM_RUNS', 'PAPER1', 'A10_ONLY', 'A11_ONLY', 'A12_ONLY', 'A13_ONLY'};
+for i = 1:numel(off), S3.(off{i}) = false; end
+S3.FIGS = 'all';
+switch step
+    case 1
+        S3.REPLOT_ONLY = true;
+        what = 'redraw the plots from the saved results';
+    case 2                                  % seeds that are never used for a result, in their own folder
+        S3.PAPER1 = true;  S3.P1_JOBS = {'A12', 'A13'};  S3.P1_MAKE_RUNS = false;
+        S3.A12_SEEDS = 5000:5009;  S3.A13_SEEDS = 5000:5009;
+        S3.FOLDER = [S3.FOLDER '_quicktest'];
+        what = 'quick test of A12 and A13 (not for the paper)';
+    case 3
+        S3.PAPER1 = true;  S3.P1_JOBS = {'A12'};
+        what = 'A12, the main test';
+    case 4
+        S3.PAPER1 = true;  S3.P1_JOBS = {'A13', 'A10', 'A11'};
+        what = 'A13, A10 and A11';
+    otherwise
+        what = 'the main kick-drift script';
+end
+fprintf('STEP %d: %s. Output folder: %s\n', step, what, S3.FOLDER);
+end
+
+function S3 = kd3_p1_defaults(S3)
+% the PAPER1, A12 and A13 settings, with these defaults when the settings block predates them
+d = struct('PAPER1', false, 'P1_JOBS', 'all', 'P1_MAKE_RUNS', true, 'A12_ONLY', false, 'A12_MODES', {{'annealed'}}, 'A12_SEEDS', 2000:2039, ...
+           'A12_CYCLES', 36, 'A12_BORN', [0.5 30], 'A12_LONG', 3, 'A12_LONG_ALL', [2 3 4 5], ...
+           'A12_WINDOWS', [0.5 3; 3 6; 6 10; 10 15; 15 22; 22 30], 'A12_S_EDGES', [1 2 4 8 16 32 Inf], ...
+           'A12_AFTER', 3, 'A12_S_TRY', 2, 'A12_BAND_SCALE', 1, 'A12_MIN_N', 20, 'A12_BOOT', 2000, 'A12_BOOT_RNG', 12, ...
+           'A13_ONLY', false, 'A13_MEDIA', {{'base'}}, 'A13_SEEDS', 2000:2039, 'A13_DENS', 128, ...
+           'A13_AGES', [0.25 0.5 0.75 1 1.25], 'A13_MAIN_AGE', 1, 'A13_SMALL', 0.05, ...
+           'A13_BOOT', 5000, 'A13_BOOT_RNG', 13);
+f = fieldnames(d);
+for i = 1:numel(f)
+    if ~isfield(S3, f{i}), S3.(f{i}) = d.(f{i}); end
+end
+end
+
+function kd3_p1_all(S3)
+% S3.PAPER1 = true: A10, A12, A13, A11, one after the other. A11 reads run files; the annealed
+% ones that are missing are simulated first (S3.P1_MAKE_RUNS). One analysis that stops with an
+% error is reported and the next one still runs.
+jobs = {'A10', @kd3_a10_only,  'question 1: is there stable material in a fresh random kick?'; ...
+        'A12', @kd3_a12_only,  'questions 2, 3, 4: stretch at birth, birth time, choice of S'; ...
+        'A13', @kd3_a13_only,  'question 6: does a fold keep the memory of its birth stretch?'; ...
+        'A11', @kd3_p1_a11,    'question 5: does the stretch limit for a new branch move with time?'};
+if iscell(S3.P1_JOBS)                   % only some of them, in the order given
+    [ok, k] = ismember(S3.P1_JOBS, jobs(:, 1));
+    if ~all(ok), error('S3.P1_JOBS: unknown test %s.', S3.P1_JOBS{find(~ok, 1)}); end
+    jobs = jobs(k, :);
+end
+nJ = size(jobs, 1);
+state = cell(nJ, 1);
+for i = 1:nJ
+    t1 = tic;
+    fprintf('\n########## %s  %s ##########\n', jobs{i, 1}, jobs{i, 3});
+    try
+        jobs{i, 2}(S3);
+        state{i} = sprintf('done in %.1f min', toc(t1) / 60);
+    catch err
+        state{i} = sprintf('STOPPED: %s (%s, line %d)', err.message, err.stack(1).name, err.stack(1).line);
+        fprintf('%s %s\n', jobs{i, 1}, state{i});
+    end
+end
+fprintf('\n==================== Paper 1 tests ====================\n');
+for i = 1:nJ, fprintf('  %-4s %-70s %s\n', jobs{i, 1}, jobs{i, 3}, state{i}); end
+end
+
+function kd3_p1_a11(S3)
+% A11 after making the annealed run files it reads (the same files the full Stage 3 run saves)
+S = kd3_a11_defaults(S3);
+rd = fullfile(S.FOLDER, 'runs');
+sd = S.A11_SEEDS(:).';
+miss = sd(~arrayfun(@(k) isfile(fullfile(rd, sprintf('annealed_seed%d.mat', k))), sd));
+if ~isempty(miss) && S.P1_MAKE_RUNS
+    fprintf('A11 needs %d annealed run files that are not there yet (seeds %s); simulating them.\n', numel(miss), mat2str(miss));
+    for k = miss, kd3_job('annealed', k, S); end
+elseif ~isempty(miss)
+    fprintf('A11: no run files for seeds %s (S3.P1_MAKE_RUNS = false).\n', mat2str(miss));
+end
+kd3_a11_only(S);
+end
+
+function W = kd3_p1_boot(nS, B, seed)
+% B x nS counts: how often each seed is drawn when nS seeds are resampled with replacement.
+% Seeds are the independent units: branches (folds) of one seed crossed the same medium.
+rs0 = rng;
+rng(seed, 'twister');
+W = zeros(B, nS);
+for b = 1:B, W(b, :) = accumarray(randi(nS, nS, 1), 1, [nS 1]).'; end
+rng(rs0);
+end
+
+function kd3_p1_figures(L, R, S3, tag)
+% the figures of one analysis, with the loop of kd3_a11_figures
+want = true(size(L, 1), 1);
+if iscell(S3.FIGS) || ~strcmpi(S3.FIGS, 'all')
+    pre = cellstr(S3.FIGS);
+    pre = pre(strncmp(pre, tag, numel(tag)));
+    if ~isempty(pre), want = cellfun(@(n) any(cellfun(@(p) strncmp(n, p, numel(p)), pre)), L(:, 1)); end
+end
+fprintf('Drawing %d %s figures ...\n', nnz(want), tag);
+nbad = 0;
+for i = find(want).'
+    name = L{i, 1};  fn = L{i, 2};
+    try
+        T0 = fn([], R, S3);
+        [f, ax] = kd3_fig(S3, name, T0.ttl, T0.sub);
+        T = fn(ax, R, S3);
+        if S3.SAVE && ~isempty(T.head)
+            kd3_write_csv(fullfile(S3.FOLDER, [name '.csv']), T.head, T.rows);
+        end
+        kd3_save(f, S3, name);
+    catch err
+        nbad = nbad + 1;
+        fprintf('  figure %s failed: %s (%s, line %d)\n', name, err.message, err.stack(1).name, err.stack(1).line);
+    end
+end
+fprintf('%s figures done (%d failed); PNG, .fig and CSV in %s\n', tag, nbad, S3.FOLDER);
+end
+
+function [D, ok] = kd3_p1_cache(fn, sig)
+% the saved per-seed table, when it was made with the same settings
+D = [];  ok = false;
+if ~isfile(fn), return; end
+try
+    L = load(fn);
+    if isfield(L, 'sig') && isequal(L.sig, sig), D = L.D;  ok = true; end
+catch
+end
+end
+
+% ------------------------------------------------------------------------- A12
+function R = kd3_a12_only(S3)
+% Every branch of the three thick bands: when it was born, how stretched its material was then
+% (raw S), how bright, how long it stayed at amount >= threshold. Then: which of these, known at
+% birth, tells how long it stays visible? Rules, fixed before this code was first run on
+% S3.A12_SEEDS:
+%   birth          the first moment of the branch; stretch at birth = the mean ln S of the band
+%                  material in the branch over its first half cycle;
+%   long-lived     visible life >= A12_LONG cycles (others in A12_LONG_ALL are secondary);
+%   scores         log loss on seeds the fit never saw (5 groups of seeds), intervals by
+%                  resampling whole seeds;
+%   birth time     enters as a curve (t0 and ln t0). A straight line in t0 is too weak a rival: on
+%                  the development seeds (300-339, Python) it hid that the earliest births live
+%                  longer than their stretch alone explains;
+%   stretch matters         the ln S coefficient stays below 0 (95 % interval) with that curve in the fit;
+%   birth time matters too  adding the curve to ln S gains more than 10 % of what ln S gains
+%                  (and the interval is above 0); it adds nothing that matters when the whole
+%                  interval is below that 10 %; anything else is undecided;
+%   the first births        everything is scored again for births after cycle A12_AFTER;
+%   choice of a low-stretch value   (kd3_a12_choice) no lifetime cutoff: the S that best splits
+%                  ln(visible life). S = A12_S_TRY is "supported as a choice" when (1) it lies in the
+%                  95 % interval of the best split, (2) on unseen seeds the best split is not
+%                  better by more than 10 % of its own R^2, (3) on unseen seeds S_TRY itself predicts
+%                  (R^2 interval above 0) and (4) branches at or below it live longer. Otherwise the
+%                  fitted value is reported. (1) and (2) were written after seeing seeds 300-339 and
+%                  before seeds 2000-2039; (3) and (4) were added from reading the code, not from any
+%                  result: without them S_TRY passes when no split predicts anything.
+S3 = kd3_p1_defaults(S3);
+C = S3.A12_CYCLES;  B = S3.A12_BORN;
+if numel(S3.A12_SEEDS) < 10, error('Stage 3: A12 needs at least 10 seeds (S3.A12_SEEDS).'); end
+if B(2) + max([S3.A12_LONG, S3.A12_LONG_ALL]) > C
+    error('Stage 3: A12: births up to %g and lives of %g cycles need S3.A12_CYCLES >= %g.', B(2), ...
+          max([S3.A12_LONG, S3.A12_LONG_ALL]), B(2) + max([S3.A12_LONG, S3.A12_LONG_ALL]));
+end
+if ~all(cellfun(@(m) any(strcmp(m, {'annealed', 'quenched'})), S3.A12_MODES))
+    error('Stage 3: S3.A12_MODES may hold only ''annealed'' and ''quenched'' (the sine kick has one run).');
+end
+if ~any(S3.THRESHOLDS == 2), error('Stage 3: A12 needs 2 in S3.THRESHOLDS.'); end
+rd = fullfile(S3.FOLDER, 'runs_a12');
+if ~isfolder(rd), mkdir(rd); end
+R = struct('S3', kd3_p1_slim(S3), 'm', struct(), 'saved', '');
+K = kd3_checks_empty();
+for mi = 1:numel(S3.A12_MODES)
+    mode = S3.A12_MODES{mi};
+    fprintf('\n--- A12 %s: %d seeds, %d cycles ---\n', mode, numel(S3.A12_SEEDS), C);
+    T = cell(1, numel(S3.A12_SEEDS));
+    for si = 1:numel(S3.A12_SEEDS)
+        seed = S3.A12_SEEDS(si);
+        t1 = tic;
+        fn = fullfile(rd, sprintf('%s_seed%d.mat', mode, seed));
+        sig = kd3_a12_sig(S3, mode, seed);
+        [D, hit] = kd3_p1_cache(fn, sig);
+        if ~hit
+            D = kd3_a12_seed(kd3_a10_kicks(mode, seed, C, S3), seed, S3, S3.PHYS);
+            save(fn, 'D', 'sig');
+        end
+        T{si} = D;
+        fprintf('    seed %d: %d branches at the main definition%s (%.0f s)\n', seed, ...
+                nnz(D(:, 2) == 2 & D(:, 3) == kd3_main_width(S3)), kd3_ternary(hit, ', read from file', ''), toc(t1));
+    end
+    R.m.(mode) = kd3_a12_analyse(vertcat(T{:}), mode, S3);
+    kd3_a12_print(R.m.(mode));
+    K = kd3_a12_checks(K, R.m.(mode));
+end
+R.checks = K;
+R.saved = datestr(now, 'yyyy-mm-dd HH:MM'); %#ok<TNOW1,DATST>
+save(fullfile(S3.FOLDER, 'A12_results.mat'), 'R');
+kd3_print_checks(K);
+kd3_write_checks(K, fullfile(S3.FOLDER, 'checks_A12.csv'));
+L = cell(0, 2);
+for mi = 1:numel(S3.A12_MODES)
+    md = S3.A12_MODES{mi};
+    L(end + 1, :) = {sprintf('A12a_%s_life_vs_stretch', md), @(ax, R, S3) kd3_a12_panel_a(ax, R, S3, md)}; %#ok<AGROW>
+    L(end + 1, :) = {sprintf('A12b_%s_same_stretch_other_time', md), @(ax, R, S3) kd3_a12_panel_b(ax, R, S3, md)}; %#ok<AGROW>
+    L(end + 1, :) = {sprintf('A12c_%s_best_predictor', md), @(ax, R, S3) kd3_a12_panel_c(ax, R, S3, md)}; %#ok<AGROW>
+    L(end + 1, :) = {sprintf('A12d_%s_even_odds_stretch', md), @(ax, R, S3) kd3_a12_panel_d(ax, R, S3, md)}; %#ok<AGROW>
+    L(end + 1, :) = {sprintf('A12e_%s_choice_of_S', md), @(ax, R, S3) kd3_a12_panel_e(ax, R, S3, md)}; %#ok<AGROW>
+end
+kd3_p1_figures(L, R, S3, 'A12');
+end
+
+function s = kd3_p1_slim(S3)
+s = S3;
+if isfield(s, 'PHYS') && isfield(s.PHYS, 'cf_x'), s.PHYS = rmfield(s.PHYS, 'cf_x'); end
+end
+
+function sig = kd3_a12_sig(S3, mode, seed)
+% everything that changes a seed's table
+ph = S3.PHYS;
+sig = struct('mode', mode, 'seed', seed, 'C', S3.A12_CYCLES, 'nsub', S3.NSUB, 'dx', S3.DX, 'dy', S3.DY, ...
+             'W', S3.WIDTHS, 'TH', S3.THRESHOLDS, 'minlife', S3.MINLIFE, 'scale', S3.A12_BAND_SCALE, ...
+             'Tau', ph.Tau, 'K', ph.K, 'cols', ph.cols, 'nJit', ph.nJit, 'cf', sum(ph.cf_x(:).^2), 'version', 1);
+end
+
+function D = kd3_a12_seed(kk, seed, S3, ph)
+% One row per branch: seed, threshold, strip width, band, birth t0, visible life, ln S at birth,
+% amount at birth (mean over the first half cycle), peak amount.
+Rw = ph.cols;  Tau = ph.Tau;  row0 = ph.row0;  NS = S3.NSUB;  C = S3.A12_CYCLES;
+W = S3.WIDTHS;  nW = numel(W);  TH = S3.THRESHOLDS;
+Tn = C * NS + 1;
+xs0 = (0:ceil(Rw / S3.DX) - 1) * S3.DX;  xs0 = xs0(xs0 < Rw);
+out = cell(3, nW, numel(TH));
+for k = 1:3
+    bd = ph.bands(k);
+    hw = S3.A12_BAND_SCALE * (bd.b - bd.a) / 2;
+    rk = ceil(bd.yc - hw - 1e-9):S3.DY:floor(bd.yc + hw + 1e-9);
+    [X, Y] = meshgrid(xs0, rk);
+    x = reshape(X.', [], 1);  y = reshape(Y.', [], 1);
+    n = numel(x);
+    a = ones(n, 1);  b = zeros(n, 1);  c = zeros(n, 1);  d = ones(n, 1);
+    H = cell(1, nW);  LS = cell(1, nW);
+    for wi = 1:nW
+        nb = Rw / W(wi);
+        H{wi} = zeros(Tn, nb, 'single');  LS{wi} = zeros(Tn, nb, 'single');
+        H{wi}(1, :) = accumarray(min(floor(mod(x, Rw) / W(wi)), nb - 1) + 1, 1, [nb 1]).' / (n / nb);
+    end
+    i = 1;
+    for N = 1:C
+        dp = kk{N};
+        xf = floor(x);  i0 = mod(xf, Rw);
+        d0 = dp(i0 + 1);  fp = dp(mod(i0 + 1, Rw) + 1) - d0;
+        y = y + d0 + fp .* (x - xf);                     % the kick
+        c = c + fp .* a;  d = d + fp .* b;
+        ym = y - row0;
+        for j = 1:NS
+            i = i + 1;
+            u = j / NS;
+            xm = mod(x + u * Tau * ym, Rw);
+            lS = log(kd3_sigma(a + u * Tau * c, b + u * Tau * d, c, d));
+            for wi = 1:nW
+                nb = Rw / W(wi);
+                kb = min(floor(xm / W(wi)), nb - 1) + 1;
+                H{wi}(i, :) = accumarray(kb, 1, [nb 1]).' / (n / nb);
+                LS{wi}(i, :) = accumarray(kb, lS, [nb 1]).' / (n / nb);
+            end
+        end
+        x = x + Tau * ym;  a = a + Tau * c;  b = b + Tau * d;   % the drift
+    end
+    for wi = 1:nW
+        for ti = 1:numel(TH)
+            [lab, t0, t1] = kd3_find_branches(double(H{wi}), TH(ti), S3.MINLIFE, NS);
+            nB = numel(t0);
+            if nB == 0, continue; end
+            [r, s] = find(lab > 0);
+            q = sub2ind(size(lab), r, s);
+            id = double(lab(q));  h = double(H{wi}(q));  l = double(LS{wi}(q));
+            early = r - 1 <= round(t0(id) * NS) + floor(NS / 2);
+            hs = accumarray(id(early), h(early), [nB 1]);
+            z = ones(nB, 1);
+            out{k, wi, ti} = [seed * z, TH(ti) * z, W(wi) * z, k * z, t0(:), t1(:) - t0(:), ...
+                              accumarray(id(early), l(early), [nB 1]) ./ hs, ...
+                              hs ./ accumarray(id(early), 1, [nB 1]), accumarray(id, h, [nB 1], @max)];
+        end
+    end
+end
+D = vertcat(out{:});
+if isempty(D), D = zeros(0, 9); end
+end
+
+function [b, ok] = kd3_a12_logit(X, y, w)
+% weighted logistic regression by Newton steps with step halving; X holds its own column of ones
+b = zeros(size(X, 2), 1);  ok = false;
+f = @(b) sum(w .* (max(X * b, 0) + log1p(exp(-abs(X * b))) - y .* (X * b)));
+v = f(b);
+for it = 1:60
+    p = 1 ./ (1 + exp(-X * b));
+    g = X.' * (w .* (y - p));
+    Hs = X.' * (X .* (w .* p .* (1 - p)));
+    s = (Hs + 1e-9 * trace(Hs) * eye(numel(b))) \ g;
+    k = 1;  v2 = f(b + s);
+    while ~(v2 <= v) && k > 1e-6, k = k / 2;  v2 = f(b + k * s); end
+    if ~(v2 <= v), ok = true; return; end                 % no step improves it: at the optimum
+    b = b + k * s;
+    if v - v2 < 1e-9 * (1 + abs(v)), ok = true; return; end
+    v = v2;
+end
+end
+
+function l = kd3_a12_loss(b, X, y)
+% log loss per row
+z = X * b;
+l = max(z, 0) + log1p(exp(-abs(z))) - y .* z;
+end
+
+function o = kd3_a12_analyse(D, mode, S3)
+% the statistics of one mode; D: every branch of every definition (kd3_a12_seed)
+ph = S3.PHYS;  w0 = kd3_main_width(S3);  BR = S3.A12_BORN;  Lm = S3.A12_LONG;
+born = D(:, 5) >= BR(1) & D(:, 5) <= BR(2);
+M = D(born & D(:, 2) == 2 & D(:, 3) == w0, :);
+[sd, ~, is] = unique(M(:, 1));
+nS = numel(sd);
+W = kd3_p1_boot(nS, S3.A12_BOOT, S3.A12_BOOT_RNG);
+t0 = M(:, 5);  life = M(:, 6);  lS = M(:, 7);  n = numel(t0);
+y = double(life >= Lm - 1e-9);
+o = struct('mode', mode, 'seeds', sd.', 'n', n, 'share_long', mean(y), 'width', w0, 't0', t0, 'life', life, ...
+           'lnS', lS, 'seed', M(:, 1), 'rho_t_S', kd3_spearman(t0, lS));
+% rank correlations of the visible life with what is known at birth, and with the peak (known only later)
+o.rho = [kd3_spearman(life, lS), kd3_spearman(life, t0), kd3_spearman(life, M(:, 8)), kd3_spearman(life, M(:, 9))];
+% --- median life and chance of a long life per stretch bin
+e = S3.A12_S_EDGES;  nE = numel(e) - 1;
+S = exp(lS);
+o.bin = struct('edges', e, 'n', zeros(1, nE), 'med', NaN(1, nE), 'ci', NaN(2, nE), 'p', NaN(1, nE), 'S', NaN(1, nE));
+for j = 1:nE
+    in = S >= e(j) & S < e(j + 1);
+    o.bin.n(j) = nnz(in);
+    if nnz(in) < S3.A12_MIN_N, continue; end
+    o.bin.med(j) = median(life(in));  o.bin.p(j) = mean(y(in));  o.bin.S(j) = exp(median(lS(in)));
+    [v, k] = sort(life(in));  q = is(in);  q = q(k);
+    cw = cumsum(W(:, q), 2);                               % weighted medians, one per resample
+    m = NaN(size(W, 1), 1);
+    for b = 1:size(W, 1)
+        i1 = find(cw(b, :) >= cw(b, end) / 2, 1);
+        if ~isempty(i1) && cw(b, end) > 0, m(b) = v(i1); end
+    end
+    o.bin.ci(:, j) = kd3_quantile(m, [0.025 0.975]).';
+end
+% --- chance of a long life per birth window and stretch bin
+WN = S3.A12_WINDOWS;
+o.win = struct('W', WN, 'n', zeros(size(WN, 1), nE), 'k', zeros(size(WN, 1), nE), 'S', NaN(size(WN, 1), nE), ...
+               'n_all', zeros(size(WN, 1), 1), 'S_med', NaN(size(WN, 1), 1), 'life_med', NaN(size(WN, 1), 1), ...
+               'p_all', NaN(size(WN, 1), 1), 'lo', NaN(size(WN, 1), nE), 'hi', NaN(size(WN, 1), nE));
+for i = 1:size(WN, 1)
+    iw = t0 >= WN(i, 1) & (t0 < WN(i, 2) | (i == size(WN, 1) & t0 <= WN(i, 2)));
+    o.win.n_all(i) = nnz(iw);
+    if any(iw)
+        o.win.S_med(i) = exp(median(lS(iw)));  o.win.life_med(i) = median(life(iw));  o.win.p_all(i) = mean(y(iw));
+    end
+    for j = 1:nE
+        in = iw & S >= e(j) & S < e(j + 1);
+        o.win.n(i, j) = nnz(in);  o.win.k(i, j) = sum(y(in));
+        if ~any(in), continue; end
+        o.win.S(i, j) = exp(median(lS(in)));
+        ks = accumarray(is(in), y(in), [nS 1]);  ns = accumarray(is(in), 1, [nS 1]);
+        ci = kd3_quantile((W * ks) ./ (W * ns), [0.025 0.975]);    % whole seeds resampled
+        o.win.lo(i, j) = ci(1);  o.win.hi(i, j) = ci(2);
+    end
+end
+% --- which predictor known at birth does best on seeds the fit has not seen? All births, then
+%     only those after the first cycles
+o.all = kd3_a12_predict(t0, life, lS, M(:, 8), is, nS, W, S3, ph);
+q = t0 >= S3.A12_AFTER;
+o.after = kd3_a12_predict(t0(q), life(q), lS(q), M(q, 8), is(q), nS, W, S3, ph);
+% --- one value of S as the "low stretch" label: the best split, for every definition
+o.choice = kd3_a12_choice(life, lS, is, nS, W, S3);
+o.choice_after = kd3_a12_choice(life(q), lS(q), is(q), nS, W, S3);
+o.low = [nnz(S <= S3.A12_S_TRY), nnz(S <= S3.A12_S_TRY & t0 < S3.A12_AFTER)];
+nBt = size(W, 1);  La = S3.A12_LONG_ALL;
+% --- the stretch at which a long life has even odds, for every definition of a branch
+df = unique(D(:, 2:3), 'rows');
+o.cut = zeros(0, 7);                                       % threshold, width, L, S_c, lo, hi, branches
+o.split = zeros(0, 6);                                     % threshold, width, best split, lo, hi, branches
+for i = 1:size(df, 1)
+    m = born & D(:, 2) == df(i, 1) & D(:, 3) == df(i, 2);
+    [ok, ii] = ismember(D(m, 1), sd);
+    l = D(m, 6);  X = [ones(nnz(m), 1), D(m, 7)];
+    l = l(ok);  X = X(ok, :);  ii = ii(ok);
+    isMain = df(i, 1) == 2 && df(i, 2) == w0;
+    h = kd3_a12_choice(l, X(:, 2), ii, nS, W, S3);
+    o.split(end + 1, :) = [df(i, :), h.best, numel(l)];
+    for L = kd3_ternary(isMain, La, Lm)
+        yi = double(l >= L - 1e-9);
+        b0 = kd3_a12_logit(X, yi, ones(size(yi)));
+        sc = NaN(nBt, 1);
+        for b = 1:nBt
+            bb = kd3_a12_logit(X, yi, W(b, ii).');
+            sc(b) = exp(-bb(1) / bb(2));
+        end
+        o.cut(end + 1, :) = [df(i, :), L, exp(-b0(1) / b0(2)), kd3_quantile(sc, [0.025 0.975]), numel(yi)];
+    end
+end
+end
+
+function o = kd3_a12_predict(t0, life, lS, h, is, nS, W, S3, ph)
+% log loss of "visible for A12_LONG cycles" on held-out seeds for each predictor, the gains with
+% intervals, and the ln S coefficient at equal birth time for every long-life cutoff
+n = numel(t0);  u = ones(n, 1);
+y = double(life >= S3.A12_LONG - 1e-9);
+tc = [t0 log(t0)];                                         % birth time as a curve
+PX = {u, [u lS], [u tc], [u lS tc], [u lS - log(kd3_a10_sdrift(t0, ph.Tau))], [u log(h)], [u t0]};
+o = struct('n', n);
+o.pred = {'no predictor', 'S at birth', 'birth time (curve)', 'S + birth time (curve)', 'S / S_drift', ...
+          'brightness at birth', 'birth time (straight line)'};
+grp = mod(is - 1, 5);
+G = zeros(numel(PX), nS);                                  % summed loss per seed
+for j = 1:numel(PX)
+    l = zeros(n, 1);
+    for g = 0:4
+        te = grp == g;
+        l(te) = kd3_a12_loss(kd3_a12_logit(PX{j}(~te, :), y(~te), u(~te)), PX{j}(te, :), y(te));
+    end
+    G(j, :) = accumarray(is, l, [nS 1]).';
+end
+nb = accumarray(is, 1, [nS 1]);
+o.loss = sum(G, 2).' / n;
+bl = (W * G.') ./ (W * nb);                                % resamples x predictors
+dif = @(i, j) [(sum(G(i, :)) - sum(G(j, :))) / n, kd3_quantile(bl(:, i) - bl(:, j), [0.025 0.975])];
+o.gain = zeros(numel(PX), 3);                              % gain over "no predictor" with its interval
+for j = 1:numel(PX), o.gain(j, :) = dif(1, j); end
+o.add_time = dif(2, 4);                                    % what the time curve adds to S
+o.add_S = dif(3, 4);                                       % what S adds to the time curve
+o.S_vs_time = dif(3, 2);                                   % > 0: S alone beats the time curve alone
+o.S_vs_drift = dif(5, 2);                                  % > 0: raw S beats S / S_drift
+o.margin = 0.1 * max(o.gain(2, 1), 0);
+o.La = S3.A12_LONG_ALL;
+o.coef = NaN(numel(o.La), 3);                              % ln S at equal birth time: value, lo, hi
+for i = 1:numel(o.La)
+    yi = double(life >= o.La(i) - 1e-9);
+    b0 = kd3_a12_logit(PX{4}, yi, u);
+    bb = NaN(size(W, 1), 1);
+    for b = 1:size(W, 1)
+        q = kd3_a12_logit(PX{4}, yi, W(b, is).');
+        bb(b) = q(2);
+    end
+    o.coef(i, :) = [b0(2), kd3_quantile(bb, [0.025 0.975])];
+end
+i = find(o.La == S3.A12_LONG, 1);
+if isempty(i), i = 1; end
+o.S_matters = o.coef(i, 3) < 0;
+o.time_matters = o.add_time(2) > 0 && o.add_time(1) > o.margin;
+o.time_small = o.add_time(3) < o.margin;                   % the whole interval is below the margin
+end
+
+function o = kd3_a12_choice(life, lS, is, nS, W, S3)
+% The one value of S that best splits short from long visible lives. Score: the share of the
+% variance of ln(life) explained by "S <= c". Lives are capped at A12_CYCLES - last birth, so
+% every branch could have been seen that long and no lifetime cutoff is needed.
+cap = S3.A12_CYCLES - S3.A12_BORN(2);
+y = log(min(life, cap));  n = numel(y);
+c = (0.1:0.02:3.7);  nc = numel(c);                        % ln c: S from 1.1 to 40
+[ls, k] = sort(lS);  ys = y(k);  iss = is(k);
+A = zeros(nS, nc);  B = zeros(nS, nc);                     % per seed: count and sum below each c
+for s = 1:nS
+    q = iss == s;
+    e = kd3_searchsorted(ls(q), c, 'right');
+    cy = [0; cumsum(ys(q))];
+    A(s, :) = e(:).';  B(s, :) = reshape(cy(e(:) + 1), 1, []);
+end
+N1 = accumarray(is, 1, [nS 1]);  Y1 = accumarray(is, y, [nS 1]);  Q1 = accumarray(is, y.^2, [nS 1]);
+sp = @(w) kd3_a12_r2(w * A, w * B, w * N1, w * Y1, w * Q1);
+o = struct('S', exp(c), 'cap', cap, 'n', n);
+o.r2 = sp(ones(1, nS));
+[~, j] = max(o.r2);
+r = sp(W);
+[~, jb] = max(r, [], 2);
+o.best = [exp(c(j)), exp(kd3_quantile(c(jb), [0.025 0.975]))];
+o.band = zeros(2, nc);
+for i = 1:nc, o.band(:, i) = kd3_quantile(r(:, i), [0.025 0.975]).'; end
+% on unseen seeds: the best split (chosen on the other seeds), S = A12_S_TRY, a straight line in ln S
+grp = mod(is - 1, 5);
+E = zeros(n, 4);
+for g = 0:4
+    te = grp == g;  tr = ~te;
+    w = double(mod(0:nS - 1, 5) ~= g);
+    [~, j] = max(sp(w));
+    E(te, 1) = (y(te) - mean(y(tr))).^2;
+    v = [c(j), log(S3.A12_S_TRY)];
+    for i = 1:2
+        lo = lS <= v(i) + 1e-12;
+        m = [mean(y(tr)), mean(y(tr))];
+        if any(tr & lo), m(1) = mean(y(tr & lo)); end
+        if any(tr & ~lo), m(2) = mean(y(tr & ~lo)); end
+        E(te, 1 + i) = (y(te) - m(1) * lo(te) - m(2) * ~lo(te)).^2;
+    end
+    b = [ones(nnz(tr), 1), lS(tr)] \ y(tr);
+    E(te, 4) = (y(te) - [ones(nnz(te), 1), lS(te)] * b).^2;
+end
+G = zeros(nS, 4);
+for i = 1:4, G(:, i) = accumarray(is, E(:, i), [nS 1]); end
+T = sum(G, 1);  Bt = W * G;
+o.out = 1 - T(2:4) / T(1);                                 % R^2: best split, S_TRY, straight line
+o.best_minus_try = [(T(3) - T(2)) / T(1), kd3_quantile((Bt(:, 3) - Bt(:, 2)) ./ Bt(:, 1), [0.025 0.975])];
+o.line_minus_split = [(T(2) - T(4)) / T(1), kd3_quantile((Bt(:, 2) - Bt(:, 4)) ./ Bt(:, 1), [0.025 0.975])];
+% R^2 on unseen seeds with its interval; a split "works" when the whole interval is above 0. Without
+% this S_TRY would pass whenever no split predicts anything, because it is then no worse than the best.
+o.best_r2 = [o.out(1), kd3_quantile(1 - Bt(:, 2) ./ Bt(:, 1), [0.025 0.975])];
+o.try_r2 = [o.out(2), kd3_quantile(1 - Bt(:, 3) ./ Bt(:, 1), [0.025 0.975])];
+o.works = o.best_r2(2) > 0;
+low = lS <= log(S3.A12_S_TRY) + 1e-12;
+o.try_longer = mean(y(low)) > mean(y(~low));               % low stretch must live longer, not shorter
+o.supported = S3.A12_S_TRY >= o.best(2) && S3.A12_S_TRY <= o.best(3) && ...
+              o.best_minus_try(1) <= 0.1 * max(o.out(1), 0) && o.try_r2(2) > 0 && o.try_longer;
+end
+
+function r = kd3_a12_r2(n1, s1, n, s, q)
+% variance explained by a split into two groups; rows: resamples, columns: split values
+n2 = n - n1;  m = s.^2 ./ n;
+r = (s1.^2 ./ max(n1, 1) + (s - s1).^2 ./ max(n2, 1) - m) ./ (q - m);
+r(n1 < 1 | n2 < 1) = 0;
+end
+
+function s = kd3_a12_verdict(p)
+% p: o.all or o.after; by the rules fixed in kd3_a12_only
+if p.S_matters && p.time_matters, s = 'stretch and birth time both matter';
+elseif p.S_matters && p.time_small, s = 'stretch matters at equal birth time; birth time adds nothing that matters';
+elseif p.S_matters, s = 'stretch matters at equal birth time; whether birth time adds to it is undecided';
+elseif p.time_matters, s = 'birth time matters; stretch not shown to matter at equal birth time';
+else, s = 'undecided';
+end
+end
+
+function kd3_a12_print(o)
+fprintf('\nA12 %s: %d branches, %d seeds; %.0f %% live long.\n', o.mode, o.n, numel(o.seeds), 100 * o.share_long);
+fprintf('  rank correlation of birth time and stretch at birth: %.2f\n', o.rho_t_S);
+fprintf('  visible life against: ln S at birth %.2f, birth time %.2f, brightness at birth %.2f, peak %.2f\n', o.rho);
+fprintf('  median visible life by stretch at birth:\n');
+for j = 1:numel(o.bin.n)
+    fprintf('    S %3g-%-4g n %4d  %.2f cycles [%.2f, %.2f], long %.0f %%\n', o.bin.edges(j), o.bin.edges(j + 1), ...
+            o.bin.n(j), o.bin.med(j), o.bin.ci(:, j), 100 * o.bin.p(j));
+end
+for w = {'all', 'after'}
+    p = o.(w{1});
+    fprintf('  --- %s (%d branches): %s\n', kd3_ternary(strcmp(w{1}, 'all'), 'all births', 'births after the first cycles'), ...
+            p.n, kd3_a12_verdict(p));
+    for j = 1:numel(p.pred), fprintf('    log loss on unseen seeds  %-28s %.4f\n', p.pred{j}, p.loss(j)); end
+    fprintf('    birth time adds to S: %.4f [%.4f, %.4f] (matters if above %.4f)\n', p.add_time, p.margin);
+    fprintf('    S adds to birth time: %.4f [%.4f, %.4f]\n', p.add_S);
+    fprintf('    S alone minus birth time alone: %.4f [%.4f, %.4f] (above 0: S is better)\n', p.S_vs_time);
+    fprintf('    raw S minus S / S_drift:        %.4f [%.4f, %.4f] (above 0: raw S is better)\n', p.S_vs_drift);
+    for i = 1:numel(p.La)
+        fprintf('    life >= %d: doubling S at equal birth time multiplies the odds by %.2f [%.2f, %.2f]\n', p.La(i), 2.^p.coef(i, :));
+    end
+end
+fprintf('  stretch with even odds of a long life (below 1 = never even odds, since S >= 1):\n');
+for i = 1:size(o.cut, 1)
+    fprintf('    amount >= %.1f, %d px, life >= %d: %.2f [%.2f, %.2f], %d branches\n', o.cut(i, :));
+end
+for w = {'choice', 'choice_after'}
+    h = o.(w{1});
+    fprintf('  best single split, %s: S = %.2f [%.2f, %.2f]\n', kd3_ternary(strcmp(w{1}, 'choice'), 'all births', ...
+            'births after the first cycles'), h.best);
+    fprintf('    R^2 on unseen seeds: best split %.3f, S = 2 (A12_S_TRY) %.3f, smooth line in ln S %.3f\n', h.out);
+    fprintf('    best split minus S_TRY %.3f [%.3f, %.3f]; line minus best split %.3f [%.3f, %.3f]\n', h.best_minus_try, h.line_minus_split);
+    fprintf('    R^2 intervals: best split [%.3f, %.3f], S_TRY [%.3f, %.3f]; at or below S_TRY lives are %s\n', ...
+            h.best_r2(2:3), h.try_r2(2:3), kd3_ternary(h.try_longer, 'longer', 'not longer'));
+    fprintf('    S_TRY is %s as a choice\n', kd3_ternary(h.supported, 'SUPPORTED', 'NOT supported'));
+end
+fprintf('  %d branches are born with S <= S_TRY; %d of them in the first cycles\n', o.low);
+fprintf('  best split per definition (amount, strip px, S, 2.5%%, 97.5%%, branches):\n');
+fprintf('    %.1f  %d  %.2f [%.2f, %.2f]  %d\n', o.split.');
+end
+
+function K = kd3_a12_checks(K, o)
+src = ['A12 ' o.mode];
+K = kd3_ck(K, 'A12-count', 'branches at the main definition (at least 500 for a usable answer)', [500 Inf], o.n, 0, ...
+           'either-range', src, '', '');
+K = kd3_ck(K, 'A12-seeds', 'seeds that gave branches', [], numel(o.seeds), 0, 'info', src, '', '');
+K = kd3_ck(K, 'A12-stretch', 'stretch at equal birth time: the odds of a long life are multiplied by this when S doubles', [], ...
+           2.^o.all.coef(max([find(o.all.La == 3, 1), 1]), :), 0, 'info', src, '', kd3_a12_verdict(o.all));
+K = kd3_ck(K, 'A12-choice', 'the S that best splits short from long visible lives, with its 95 % interval', [], o.choice.best, 0, ...
+           'info', src, '', kd3_ternary(o.choice.supported, 'S_TRY supported as a choice', 'S_TRY not supported'));
+K = kd3_ck(K, 'A12-choice-after', 'the same for births after the first cycles', [], o.choice_after.best, 0, 'info', src, '', ...
+           kd3_ternary(o.choice_after.supported, 'S_TRY supported as a choice', 'S_TRY not supported'));
+if strcmp(o.mode, 'annealed')
+    i = find(o.cut(:, 1) == 2 & o.cut(:, 2) == o.width & o.cut(:, 3) == 3, 1);
+    if ~isempty(i)
+        K = kd3_ck(K, 'A12-python', ['stretch with even odds of living 3 cycles; Python, other seeds (300-339): ' ...
+                   '1.76 [1.53, 2.01]'], [], o.cut(i, 4:6), 0, 'info', src, '', 'the intervals should overlap');
+    end
+end
+end
+
+function s = kd3_a12_sub(o)
+s = sprintf('%s, %d seeds, %s branches; amount %s 2, %d px strips; bars: 95%% over seeds', ...
+            o.mode, numel(o.seeds), kd3_big(o.n), '\geq', o.width);
+end
+
+function lab = kd3_a12_blab(e)
+lab = cell(1, numel(e) - 1);
+for j = 1:numel(lab)
+    if isinf(e(j + 1)), lab{j} = sprintf('> %g', e(j)); else, lab{j} = sprintf('%g-%g', e(j), e(j + 1)); end
+end
+end
+
+function T = kd3_a12_panel_a(ax, R, S3, mode)
+% A12a: median visible life against stretch at birth
+o = R.m.(mode);  C = kd3_palette();  b = o.bin;
+j = find(isfinite(b.med));
+T = kd3_T(sprintf('Median visible life: %.1f cycles for S %s at birth, %.1f for S %s', b.med(j(1)), ...
+          kd3_a12_one(b.edges, j(1)), b.med(j(end)), kd3_a12_one(b.edges, j(end))), kd3_a12_sub(o));
+if isempty(ax), return; end
+col = kd3_mcol(mode);
+set(ax, 'XScale', 'log');
+set(ax, 'YScale', 'log');
+kd3_plot(ax, exp(o.lnS), o.life, '.', 0.35 * C.gray + 0.65, 'one branch', 1, 'MarkerSize', 5);
+kd3_a11_vbars(ax, b.S(j), b.ci(1, j), b.ci(2, j), col);
+kd3_plot(ax, b.S(j), b.med(j), 'o-', col, 'median', 2);
+xlim(ax, [1 1.3 * max(exp(o.lnS))]);  ylim(ax, [0.9 1.3 * max(o.life)]);
+kd3_p1_ticks(ax, 'X', 2.^(0:9));  kd3_p1_ticks(ax, 'Y', 2.^(0:5));
+xlabel(ax, 'stretch S at birth (log axis)');  ylabel(ax, 'visible life (cycles, log axis)');
+kd3_legend(ax, 'northeast');
+T.head = {'S from', 'S to', 'branches', 'median S', 'median life', 'life 2.5%', 'life 97.5%', 'share long'};
+T.rows = [b.edges(1:end - 1).', b.edges(2:end).', b.n.', b.S.', b.med.', b.ci.', b.p.'];
+end
+
+function kd3_p1_ticks(ax, w, v)
+% plain numbers on a log axis; w = 'X' or 'Y'
+l = get(ax, [w 'Lim']);
+v = v(v >= l(1) & v <= l(2));
+set(ax, [w 'Tick'], v, [w 'TickLabel'], arrayfun(@(q) sprintf('%g', q), v, 'UniformOutput', false));
+end
+
+function s = kd3_a12_one(e, j)
+if isinf(e(j + 1)), s = sprintf('> %g', e(j));
+elseif e(j) <= 1, s = sprintf('< %g', e(j + 1));
+else, s = sprintf('%g-%g', e(j), e(j + 1));
+end
+end
+
+function T = kd3_a12_panel_b(ax, R, S3, mode)
+% A12b: chance of a long life against stretch at birth, one line per birth window
+o = R.m.(mode);  w = o.win;
+if o.all.S_matters && o.all.time_matters, ttl = 'Stretch at birth and birth time both set how long a branch stays visible';
+elseif o.all.S_matters, ttl = 'At equal birth time, more stretch at birth means a shorter visible life';
+elseif o.all.time_matters, ttl = 'Birth time matters; stretch is not shown to matter at equal birth time';
+else, ttl = 'Stretch against birth time: not decided';
+end
+T = kd3_T(ttl, sprintf(['%s, %d seeds, %s branches; groups under %d left out; bars: 95%% over seeds ' ...
+          '(no bar where the share is 0 or 1)'], o.mode, numel(o.seeds), kd3_big(o.n), S3.A12_MIN_N));
+if isempty(ax), return; end
+nW = size(w.W, 1);
+m = kd3_blues(256, true);
+set(ax, 'XScale', 'log');
+rows = zeros(0, 8);
+for i = 1:nW
+    j = find(w.n(i, :) >= S3.A12_MIN_N);
+    for jj = 1:size(w.n, 2)
+        rows(end + 1, :) = [w.W(i, :), jj, w.S(i, jj), w.n(i, jj), w.k(i, jj) / max(w.n(i, jj), 1), ...
+                            w.lo(i, jj), w.hi(i, jj)]; %#ok<AGROW>
+    end
+    if isempty(j), continue; end
+    p = w.k(i, j) ./ w.n(i, j);
+    col = m(round(60 + 196 * (i - 1) / max(nW - 1, 1)), :);
+    mk = 'osd^v>';
+    kd3_a11_vbars(ax, w.S(i, j), w.lo(i, j), w.hi(i, j), col);
+    kd3_plot(ax, w.S(i, j), p, [mk(mod(i - 1, 6) + 1) '-'], col, sprintf('born in cycles %g-%g', w.W(i, :)), 1.5);
+end
+xlim(ax, [1 100]);  ylim(ax, [0 1]);
+kd3_p1_ticks(ax, 'X', 2.^(0:6));
+xlabel(ax, 'stretch S at birth (log axis)');
+ylabel(ax, sprintf('share visible for %s %g cycles', '\geq', S3.A12_LONG));
+kd3_legend(ax, 'northeast');
+T.head = {'born from', 'born to', 'S bin', 'median S', 'branches', 'share long', '2.5%', '97.5%'};
+T.rows = rows;
+end
+
+function T = kd3_a12_panel_c(ax, R, S3, mode) %#ok<INUSL>
+% A12c: how much each predictor known at birth helps on unseen seeds
+o = R.m.(mode);  C = kd3_palette();
+p = o.all;  d = p.S_vs_drift;
+if d(2) > 0, ttl = 'Raw stretch at birth predicts visible life better than S / S_{drift}';
+elseif d(3) < 0, ttl = 'S / S_{drift} predicts visible life better than raw stretch at birth';
+else, ttl = 'Raw stretch and S / S_{drift} predict visible life about equally well';
+end
+T = kd3_T(ttl, sprintf('%s, %d seeds; scored on seeds the fit never saw; bars: 95%% over seeds', o.mode, numel(o.seeds)));
+if isempty(ax), return; end
+j = 2:numel(p.pred);  y = 1:numel(j);
+col = kd3_mcol(mode);
+kd3_plot(ax, [0 0], [0 numel(j) + 1], '--', C.ink2, '', 1);
+for i = y
+    g = p.gain(j(i), :);
+    kd3_plot(ax, g(2:3), [i i], '-', col, '', 2);
+    kd3_plot(ax, g(1), i, 'o', col, '', 1.2, 'MarkerSize', 7);
+end
+set(ax, 'YTick', y, 'YTickLabel', p.pred(j), 'YDir', 'reverse', 'TickLabelInterpreter', 'none');
+ylim(ax, [0.4 numel(j) + 0.6]);
+xlabel(ax, 'gain over no predictor (log loss per branch; right is better)');
+T.head = {'predictor', 'held-out log loss', 'gain', 'gain 2.5%', 'gain 97.5%'};
+T.rows = [p.pred(:), num2cell([p.loss(:), p.gain])];
+end
+
+function T = kd3_a12_panel_d(ax, R, S3, mode)
+% A12d: the stretch with even odds of a long life, for every definition
+o = R.m.(mode);  C = kd3_palette();  c = o.cut;
+i0 = find(c(:, 1) == 2 & c(:, 2) == o.width & c(:, 3) == S3.A12_LONG, 1);
+q = c(c(:, 3) == S3.A12_LONG, 5:6);                        % the same life cutoff, every branch rule
+if size(q, 1) < 2 || any(isnan(q(:))), s = '';
+elseif max(q(:, 1)) <= min(q(:, 2)), s = sprintf('; one value lies in the intervals of all %d branch rules', size(q, 1));
+else, s = sprintf('; no one value fits all %d branch rules', size(q, 1));
+end
+if c(i0, 4) >= 1
+    ttl = [sprintf('Even odds of lasting %g cycles at S = %.1f', c(i0, 3:4)), s];
+else
+    ttl = sprintf('No stretch gives even odds of %g visible cycles', S3.A12_LONG);
+end
+T = kd3_T(ttl, sprintf('%s, %d seeds; bars: 95%% over seeds; left of S = 1: never even odds', o.mode, numel(o.seeds)));
+if isempty(ax), return; end
+n = size(c, 1);  lab = cell(1, n);
+set(ax, 'XScale', 'log');
+kd3_plot(ax, [1 1], [0 n + 1], '--', C.ink2, 'S = 1 (no stretch)', 1);
+kd3_plot(ax, [2 2], [0 n + 1], ':', C.ink, 'S = 2', 1.4);
+for i = 1:n
+    main = i == i0;
+    lab{i} = sprintf('amount >= %.1f, %d px, life >= %d%s', c(i, 1:3), kd3_ternary(main, '  (main)', ''));
+    col = kd3_ternary(main, kd3_mcol(mode), C.gray);
+    kd3_plot(ax, max(c(i, 5:6), 0.2), [i i], '-', col, '', kd3_ternary(main, 2.6, 1.6));
+    kd3_plot(ax, max(c(i, 4), 0.2), i, 'o', col, '', 1.2, 'MarkerSize', kd3_ternary(main, 8, 5));
+end
+set(ax, 'YTick', 1:n, 'YTickLabel', lab, 'YDir', 'reverse', 'TickLabelInterpreter', 'none', 'FontSize', 8.5);
+ylim(ax, [0.4 n + 0.6]);  xlim(ax, [max(0.2, 0.8 * min(c(:, 5))) 1.3 * max(c(:, 6))]);
+kd3_p1_ticks(ax, 'X', [0.25 0.5 1 2 4 8 16]);
+xlabel(ax, 'stretch S at birth with even odds (log axis)');
+kd3_legend(ax, 'southeast');
+T.head = {'amount threshold', 'strip width', 'life at least', 'S even odds', '2.5%', '97.5%', 'branches'};
+T.rows = c;
+end
+
+function T = kd3_a12_panel_e(ax, R, S3, mode)
+% A12e: how well "S <= c" splits short from long visible lives, for every c
+o = R.m.(mode);  C = kd3_palette();  h = o.choice;  g = o.choice_after;  v = S3.A12_S_TRY;
+if h.supported
+    ttl = sprintf('S %s %g is a supported choice: best split at S = %.1f [%.1f, %.1f]', '\leq', v, h.best);
+elseif ~h.works
+    ttl = 'No single stretch value is shown to split short from long visible lives';
+else
+    ttl = sprintf('S %s %g is not a supported choice: best split at S = %.1f [%.1f, %.1f]', '\leq', v, h.best);
+end
+T = kd3_T(ttl, sprintf('%s, %d seeds; %d of %d branches with S %s %g are born before cycle %g; bands: 95%% over seeds', ...
+          o.mode, numel(o.seeds), o.low(2), o.low(1), '\leq', v, S3.A12_AFTER));
+if isempty(ax), return; end
+set(ax, 'XScale', 'log');
+kd3_spread(ax, h.S, h.band(1, :), h.band(2, :), kd3_mcol(mode));
+kd3_spread(ax, g.S, g.band(1, :), g.band(2, :), C.gray);
+kd3_plot(ax, h.S, h.r2, '-', kd3_mcol(mode), 'all births', 2.2);
+kd3_plot(ax, g.S, g.r2, '--', C.ink2, sprintf('born after cycle %g', S3.A12_AFTER), 1.8);
+yt = 1.15 * max(h.band(2, :));
+kd3_plot(ax, [v v], [0 yt], ':', C.ink, sprintf('S = %g', v), 1.6);
+kd3_plot(ax, h.best(2:3), 0.97 * yt * [1 1], '-', C.orange, 'best split, 95% interval', 3);
+kd3_plot(ax, h.best(1), 0.97 * yt, 'o', C.orange, '', 1.2, 'MarkerSize', 7);
+xlim(ax, [1 40]);  ylim(ax, [0 yt]);
+kd3_p1_ticks(ax, 'X', 2.^(0:5));
+xlabel(ax, 'split value c (log axis)');
+ylabel(ax, 'variance of ln(visible life) explained by S \leq c');
+kd3_legend(ax, 'northeast');
+T.head = {'c', 'all births', '2.5%', '97.5%', 'after the first cycles', '2.5%', '97.5%'};
+T.rows = [h.S(:), h.r2(:), h.band.', g.r2(:), g.band.'];
+end
+
+% ------------------------------------------------------------------------- A13
+function q = kd3_a13_media()
+% name, factor on K, factor on the correlation length, rough potential, same kick every cycle,
+% rays from one point, 1 / lambda in cycles (measured beforehand on other seeds), seed offset
+q = {'base', 1, 1, 0, 0, 0, 6.6, 0;      'quenched', 1, 1, 0, 1, 0, 6.6, 0; ...
+     'halfK', 0.5, 1, 0, 0, 0, 10.7, 1e5; 'dblK', 2, 1, 0, 0, 0, 3.9, 2e5; ...
+     'halfxi', 1, 0.5, 0, 0, 0, 4.0, 3e5; 'dblxi', 1, 2, 0, 0, 0, 10.2, 4e5; ...
+     'rough', 1, 1, 1, 0, 0, 3.8, 5e5;    'point', 1, 1, 0, 0, 1, 6.6, 0};
+end
+
+function R = kd3_a13_only(S3)
+% Follow every fold (caustic, m11 = 0) of two launched lines from its birth. At fixed ages, ask
+% which stretch tells its brightness better: S when it was born, or the best of four measures of
+% stretch now. The plan (fixed before the Python run on seeds 200-239, repeated here on new seeds):
+%   A  the fold alone: 2 sqrt(2 / (b |x''|)), the amount one fold gives a strip of width b;
+%   B  what is counted: every ray in the strip on the fold's bright side;
+%   now: S at the fold; S now of the ray that was there at birth; mean ln S of the rays in the
+%        strip; ln |m21| at the fold (the rarefaction exponent there);
+%   score: variance explained on seeds the fit never saw (5 groups, quadratic curve); the best
+%        "now" measure is chosen on the training seeds;
+%   main age: one Lyapunov time (1 / lambda); a difference below A13_SMALL is too small to matter.
+% The curvature x'' needs a kick with a second derivative, so here the kick is a cubic spline
+% through the SAME pixel values. Everywhere else in this file it is joined by straight lines.
+S3 = kd3_p1_defaults(S3);
+if numel(S3.A13_SEEDS) < 10, error('Stage 3: A13 needs at least 10 seeds (S3.A13_SEEDS).'); end
+if mod(S3.NSUB, 4) ~= 0, error('Stage 3: A13 needs S3.NSUB divisible by 4.'); end
+Q = kd3_a13_media();
+md = S3.A13_MEDIA;
+if ischar(md) && strcmpi(md, 'all'), md = Q(:, 1).'; end
+md = cellstr(md);
+if ~all(ismember(md, Q(:, 1))), error('Stage 3: S3.A13_MEDIA: use ''all'' or names from %s.', strjoin(Q(:, 1).', ', ')); end
+if ~any(S3.A13_AGES == S3.A13_MAIN_AGE), error('Stage 3: S3.A13_MAIN_AGE must be one of S3.A13_AGES.'); end
+rd = fullfile(S3.FOLDER, 'runs_a13');
+if ~isfolder(rd), mkdir(rd); end
+R = struct('S3', kd3_p1_slim(S3), 'media', {md}, 'm', struct(), 'saved', '');
+for mi = 1:numel(md)
+    q = Q(strcmp(Q(:, 1), md{mi}), :);
+    fprintf('\n--- A13 %s: %d seeds ---\n', md{mi}, numel(S3.A13_SEEDS));
+    T = cell(1, numel(S3.A13_SEEDS));  np = [0 0];
+    for si = 1:numel(S3.A13_SEEDS)
+        seed = S3.A13_SEEDS(si);
+        t1 = tic;
+        fn = fullfile(rd, sprintf('%s_seed%d.mat', md{mi}, seed));
+        sig = struct('q', {q}, 'seed', seed, 'dens', S3.A13_DENS, 'ages', S3.A13_AGES, 'nsub', S3.NSUB, ...
+                     'K', S3.PHYS.K, 'Tau', S3.PHYS.Tau, 'cf', sum(S3.PHYS.cf_x(:).^2), 'version', 2);
+        [D, hit] = kd3_p1_cache(fn, sig);                  % version 2: a lone fold is followed (files of 1 are made again)
+        if ~hit
+            [Z, pr] = kd3_a13_seed(q, seed, S3, S3.PHYS);
+            D = struct('Z', Z, 'pr', pr);
+            save(fn, 'D', 'sig');
+        end
+        T{si} = D.Z;  np = np + D.pr;
+        fprintf('    seed %d: %d folds at the main age%s (%.0f s)\n', seed, nnz(D.Z(:, 4) == S3.A13_MAIN_AGE), ...
+                kd3_ternary(hit, ', read from file', ''), toc(t1));
+    end
+    R.m.(md{mi}) = kd3_a13_analyse(vertcat(T{:}), np, q, S3);
+end
+R = kd3_a13_decide(R, S3);
+K = kd3_checks_empty();
+for mi = 1:numel(md), K = kd3_a13_checks(K, R.m.(md{mi}), md{mi}); end
+R.checks = K;
+R.saved = datestr(now, 'yyyy-mm-dd HH:MM'); %#ok<TNOW1,DATST>
+save(fullfile(S3.FOLDER, 'A13_results.mat'), 'R');
+kd3_print_checks(K);
+kd3_write_checks(K, fullfile(S3.FOLDER, 'checks_A13.csv'));
+L = {'A13a_fold_alone_by_age', @(ax, R, S3) kd3_a13_panel_ab(ax, R, S3, 'A'); ...
+     'A13b_counted_by_age', @(ax, R, S3) kd3_a13_panel_ab(ax, R, S3, 'B'); ...
+     'A13c_birth_minus_now', @kd3_a13_panel_c};
+kd3_p1_figures(L, R, S3, 'A13');
+end
+
+function cf = kd3_a13_cf(q, ph)
+% the amplitudes sqrt(P(k)) of the medium's correlation, built as the main file builds cf_x
+if q{3} == 1 && ~q{4}, cf = ph.cf_x(:); return; end       % the main file's own medium
+n = ph.cols;
+x = min(0:n - 1, n - (0:n - 1)).';
+xi = 96 * q{3};
+if q{4}, c = (1 + 3 * x / xi) .* exp(-3 * x / xi); else, c = exp(-(x / xi).^2); end
+cf = sqrt(max(real(fft(c)), 0));
+end
+
+function kk = kd3_a13_kicks(q, seed, C, ph)
+% C kicks of this medium, from MATLAB's own stream (seed plus the medium's offset)
+rs0 = rng;
+rng(seed + q{8}, 'twister');
+cf = kd3_a13_cf(q, ph);
+kk = cell(1, C);
+for N = 1:C
+    if N > 1 && q{5}, kk{N} = kk{1}; else, kk{N} = q{2} * ph.K * randpot1d_four(cf); end
+end
+rng(rs0);
+end
+
+function s = kd3_a13_lnS(a, b, c, d)
+t = a.^2 + b.^2 + c.^2 + d.^2;
+s = log((sqrt(t + 2) + sqrt(max(t - 2, 0))) / 2);
+end
+
+function [Z, pr] = kd3_a13_seed(q, seed, S3, ph)
+% One row per fold and age: seed, line, fold id, age, birth time, ln S at birth, ln brightness
+% alone, ln brightness counted, and the four "now" measures. pr: births, births in pairs.
+Rw = ph.cols;  Tau = ph.Tau;  row0 = ph.row0;  NS = S3.NSUB;  D = S3.A13_DENS;
+TL = q{7};  AG = S3.A13_AGES;
+C = ceil((2 + max(AG)) * TL + 0.05 * TL);
+bw = 4 * q{3};                                             % strip width, scaled with the medium
+kk = kd3_a13_kicks(q, seed, C, ph);
+n = Rw * D;  every = NS / 4;
+hb = 0.125;  nb = Rw / hb;  nw = round(bw / hb);
+out = {};  pr = [0 0];
+yl = [ph.bands(1).yc, ph.bands(3).yc];                     % the red and the blue centre line
+for line = 1:2
+    s0 = (0:n - 1).' / D;
+    if q{6}                                                % a fan of directions from one point
+        x = repmat(960 + 200 * (line - 1), n, 1);  y = s0;
+        a = zeros(n, 1);  b = -ones(n, 1);  c = ones(n, 1);  d = zeros(n, 1);
+    else
+        x = s0;  y = repmat(yl(line), n, 1);
+        a = ones(n, 1);  b = zeros(n, 1);  c = zeros(n, 1);  d = ones(n, 1);
+    end
+    x2 = zeros(n, 1);  p2 = zeros(n, 1);
+    px = zeros(0, 1);  ps = zeros(0, 1);  pt = zeros(0, 4);  nid = 0;
+    for N = 1:C
+        pp = spline(-16:Rw + 16, kk{N}(mod(-16:Rw + 16, Rw) + 1));
+        cs = pp.coefs(17:16 + Rw, :);                      % cell j: pixel j-1 to j
+        f = floor(x);  j = mod(f, Rw) + 1;  u = x - f;
+        c3 = cs(j, 1);  c2 = cs(j, 2);  c1 = cs(j, 3);
+        y = y + ((c3 .* u + c2) .* u + c1) .* u + cs(j, 4);   % the kick
+        v1 = (3 * c3 .* u + 2 * c2) .* u + c1;
+        p2 = p2 + v1 .* x2 + (6 * c3 .* u + 2 * c2) .* a.^2;
+        c = c + v1 .* a;  d = d + v1 .* b;
+        ym = y - row0;
+        for m = 1:NS                                       % moments of the drift
+            h = m / NS * Tau;  t = N - 1 + m / NS;
+            am = a + h * c;
+            i = find((am > 0) ~= (am([2:n 1]) > 0));
+            if q{6}, i = i(i ~= n); end                    % the end of the fan is not a fold
+            i1 = mod(i, n) + 1;
+            w = am(i) ./ (am(i) - am(i1));
+            g = @(v) (1 - w) .* v(i) + w .* v(i1);
+            pos = (i - 1 + w) / D;  sg = sign(am(i1) - am(i));
+            new = NaN(numel(i), 4);
+            for sv = [-1 1]                                % same fold = nearest both ways, same side
+                qq = find(sg == sv);  ip = find(ps == sv);
+                if isempty(qq) || isempty(ip), continue; end     % one fold a side is enough to follow it
+                ab = kd3_a13_near(px(ip), pos(qq), Rw);
+                ba = kd3_a13_near(pos(qq), px(ip), Rw);
+                ok = ba(ab) == (1:numel(ip)).';
+                new(qq(ab(ok)), :) = pt(ip(ok), :);
+            end
+            cf = g(c);  bf = g(b) + h * g(d);  df = g(d);
+            nu = find(isnan(new(:, 1)));  k = numel(nu);
+            if k > 0
+                lb = kd3_a13_lnS(0, bf(nu), cf(nu), df(nu));
+                new(nu, :) = [nid + (0:k - 1).', repmat(t, k, 1), lb, floor(pos(nu) * D)];
+                nid = nid + k;
+                if t <= 2 * TL
+                    nx = [diff(nu) == 1; false];           % born side by side at the same moment
+                    pr = pr + [k, nnz(nx | [false; nx(1:end - 1)])];
+                end
+            end
+            px = pos;  ps = sg;  pt = new;
+            if mod(m, every) ~= 0 || isempty(i), continue; end
+            age = (t - new(:, 2)) / TL;
+            [da, ka] = min(abs(age - AG), [], 2);
+            r = find(da * TL <= 0.1251 & new(:, 2) <= 2 * TL);
+            if isempty(r), continue; end
+            Sa = kd3_a13_lnS(am, b + h * d, c, d);
+            ib = min(floor(mod(x + h * ym, Rw) / hb), nb - 1) + 1;
+            Hc = [0; cumsum(repmat(accumarray(ib, 1, [nb 1]), 3, 1))];
+            Hs = [0; cumsum(repmat(accumarray(ib, Sa, [nb 1]), 3, 1))];
+            xs = g(x2) + h * g(p2);
+            e0 = floor(mod(g(x) + h * g(ym), Rw) / hb) + nb;
+            lo = e0;  lo(xs <= 0) = e0(xs <= 0) + 1 - nw;
+            cn = Hc(lo + nw + 1) - Hc(lo + 1);
+            mS = (Hs(lo + nw + 1) - Hs(lo + 1)) ./ max(cn, 1);
+            Sn = kd3_a13_lnS(0, bf, cf, df);
+            z = ones(numel(r), 1);
+            out{end + 1, 1} = [seed * z, line * z, new(r, 1), AG(ka(r)).', new(r, 2:3), ...
+                               log(2) + 0.5 * log(2 ./ (bw * max(abs(xs(r)), realmin))), ...
+                               log(max(cn(r), 1) / (bw * D)), Sn(r), Sa(mod(new(r, 4), n) + 1), mS(r), log(abs(cf(r)))]; %#ok<AGROW>
+        end
+        x = x + Tau * ym;  a = a + Tau * c;  b = b + Tau * d;  x2 = x2 + Tau * p2;   % the drift
+    end
+end
+Z = vertcat(out{:});
+if isempty(Z), Z = zeros(0, 12); return; end
+[~, ix] = unique(Z(:, 2:4), 'rows', 'first');              % one row per fold and age
+Z = Z(ix, :);
+end
+
+function k = kd3_a13_near(A, B, Rw)
+% for each A the index of the nearest B on a circle of length Rw; B is sorted
+m = numel(B);
+i = kd3_searchsorted(B, A, 'left');
+c1 = mod(i - 1, m) + 1;  c2 = mod(i, m) + 1;
+dd = @(v) abs(mod(v - A(:) + Rw / 2, Rw) - Rw / 2);
+k = c2;
+f = dd(B(c1)) <= dd(B(c2));
+k(f) = c1(f);
+end
+
+function o = kd3_a13_analyse(Z, np, q, S3)
+AG = S3.A13_AGES;
+o = struct('name', q{1}, 'TL', q{7}, 'seeds', unique(Z(:, 1)).', 'pairs', np, 'ages', AG, 'A', {cell(1, numel(AG))}, ...
+           'B', {cell(1, numel(AG))}, 'shuffle', NaN);
+for i = 1:numel(AG)
+    z = Z(Z(:, 4) == AG(i), :);
+    o.A{i} = kd3_a13_score(z, 7, S3);
+    o.B{i} = kd3_a13_score(z, 8, S3);
+end
+z = Z(Z(:, 4) == S3.A13_MAIN_AGE, :);                      % check: birth S shuffled among folds of the
+rs0 = rng;  rng(S3.A13_BOOT_RNG, 'twister');               % same seed and birth cycle must lose the link
+[~, ~, g] = unique([z(:, 1), floor(z(:, 5))], 'rows');
+for k = 1:max(g)
+    i = find(g == k);
+    z(i, 6) = z(i(randperm(numel(i))), 6);
+end
+rng(rs0);
+s = kd3_a13_score(z, 7, S3);
+o.shuffle = s.birth(1);
+end
+
+function s = kd3_a13_score(Z, yc, S3)
+% variance explained on held-out seeds by birth, by each "now" measure, by the best of them
+% (chosen on the training seeds) and by all of them with and without birth
+y = Z(:, yc);  n = numel(y);
+[sd, ~, is] = unique(Z(:, 1));  nS = numel(sd);
+grp = mod(is - 1, 5);
+sets = {6, 9, 10, 11, 12, 9:12, [9:12 6]};
+nm = {'birth', 'N1', 'N2', 'N3', 'N4', 'allnow', 'allplus'};
+E = zeros(n, numel(sets) + 2);                             % errors: mean, sets, best rival
+for g = 0:4
+    te = grp == g;  tr = ~te;
+    E(te, 1) = (y(te) - mean(y(tr))).^2;
+    etr = zeros(1, numel(sets));
+    for j = 1:numel(sets)
+        mu = mean(Z(tr, sets{j}), 1);  sg = std(Z(tr, sets{j}), 0, 1) + 1e-12;
+        X = @(r) [ones(nnz(r), 1), (Z(r, sets{j}) - mu) ./ sg, ((Z(r, sets{j}) - mu) ./ sg).^2];
+        b = X(tr) \ y(tr);
+        etr(j) = mean((y(tr) - X(tr) * b).^2);
+        E(te, j + 1) = (y(te) - X(te) * b).^2;
+    end
+    [~, jb] = min(etr(2:5));
+    E(te, end) = E(te, jb + 2);
+end
+G = zeros(nS, size(E, 2));
+for j = 1:size(E, 2), G(:, j) = accumarray(is, E(:, j), [nS 1]); end
+W = kd3_p1_boot(nS, S3.A13_BOOT, S3.A13_BOOT_RNG);
+Bt = W * G;  T = sum(G, 1);
+r2 = @(j) [1 - T(j) / T(1), kd3_quantile(1 - Bt(:, j) ./ Bt(:, 1), [0.025 0.975])];
+s = struct('n', n);
+for j = 1:numel(nm), s.(nm{j}) = r2(j + 1); end
+s.rival = r2(size(E, 2));
+d = (Bt(:, end) - Bt(:, 2)) ./ Bt(:, 1);
+s.diff = [(T(end) - T(2)) / T(1), kd3_quantile(d, [0.025 0.975])];
+s.p = min(1, 2 * max(min(mean(d <= 0), mean(d >= 0)), 1 / numel(d)));
+d = (Bt(:, 7) - Bt(:, 8)) ./ Bt(:, 1);
+s.add = [(T(7) - T(8)) / T(1), kd3_quantile(d, [0.025 0.975])];
+end
+
+function R = kd3_a13_decide(R, S3)
+% Holm over the media, A and B apart, then the verdict of each
+md = R.media;  im = find(S3.A13_AGES == S3.A13_MAIN_AGE, 1);
+for w = 'AB'
+    p = cellfun(@(m) R.m.(m).(w){im}.p, md);
+    d = cell2mat(cellfun(@(m) R.m.(m).(w){im}.diff, md(:), 'UniformOutput', false));
+    [ps, o] = sort(p);  m = numel(p);
+    ph = zeros(1, m);  ph(o) = min(1, cummax((m:-1:1) .* ps));
+    v = cell(1, m);
+    for i = 1:m
+        if ph(i) > 0.05, v{i} = 'undecided';
+        elseif abs(d(i, 1)) < S3.A13_SMALL, v{i} = 'too small to matter';
+        elseif d(i, 1) > 0, v{i} = 'birth wins';
+        else, v{i} = 'now wins';
+        end
+    end
+    R.(['v' w]) = struct('p_holm', ph, 'diff', d, 'verdict', {v});
+    fprintf('\nA13 %s (main age): birth, best now, difference\n', kd3_ternary(w == 'A', 'fold alone', 'counted in the strip'));
+    for i = 1:m
+        s = R.m.(md{i}).(w){im};
+        fprintf('  %-9s %.2f  %.2f  %+.2f [%+.2f, %+.2f]  Holm p %.4f  %s (%d folds)\n', md{i}, s.birth(1), s.rival(1), ...
+                s.diff, ph(i), v{i}, s.n);
+    end
+end
+end
+
+function K = kd3_a13_checks(K, o, name)
+src = ['A13 ' name];
+im = find(cellfun(@(s) ~isempty(s), o.A), 1, 'last');
+K = kd3_ck(K, 'A13-pairs', 'share of folds born side by side with a partner (folds are born in twos)', [0.97 1], ...
+           o.pairs(2) / max(o.pairs(1), 1), 0, 'either-range', src, '', sprintf('%d births', o.pairs(1)));
+K = kd3_ck(K, 'A13-shuffle', ['fold alone: variance explained by birth stretch after shuffling it among folds of the same ' ...
+           'seed and birth cycle; must fall below half of the real value'], 0.5 * o.A{o.ages == o.ages(kd3_a13_main(o))}.birth(1), ...
+           o.shuffle, 0, 'le', src, '', '');
+K = kd3_ck(K, 'A13-folds', 'folds at the oldest age', [], o.A{im}.n, 0, 'info', src, '', '');
+end
+
+function i = kd3_a13_main(o)
+[~, i] = min(abs(o.ages - 1));
+end
+
+function T = kd3_a13_panel_ab(ax, R, S3, w)
+% variance explained against age: stretch at birth and the best current stretch
+o = R.m.(R.media{1});  C = kd3_palette();
+im = find(S3.A13_AGES == S3.A13_MAIN_AGE, 1);
+s = o.(w){im};  v = R.(['v' w]).verdict{1};
+nm = kd3_ternary(w == 'A', 'A fold alone', 'Counted brightness');
+switch v
+    case 'birth wins', t = 'follows its stretch at birth';
+    case 'now wins',   t = 'follows the stretch now';
+    case 'too small to matter', t = 'follows both about equally';
+    otherwise,         t = 'not decided';
+end
+T = kd3_T(sprintf('%s: %s (birth %.2f, now %.2f)', nm, t, s.birth(1), s.rival(1)), ...
+          sprintf('%s, %d seeds; 1 Lyapunov time = %.1f cycles; scored on unseen seeds; bars: 95%% over seeds', ...
+          o.name, numel(o.seeds), o.TL));
+if isempty(ax), return; end
+g = @(f) cell2mat(cellfun(@(q) q.(f), o.(w)(:), 'UniformOutput', false));
+b = g('birth');  r = g('rival');  x = o.ages;
+kd3_a11_vbars(ax, x(:), b(:, 2), b(:, 3), C.blue);
+kd3_plot(ax, x(:), b(:, 1), 'o-', C.blue, 'stretch at birth', 2);
+kd3_a11_vbars(ax, x(:), r(:, 2), r(:, 3), C.orange);
+kd3_plot(ax, x(:), r(:, 1), 's--', C.orange, 'best of four measures of stretch now', 2);
+xlim(ax, [0 1.1 * x(end)]);  ylim(ax, [min(0, min([b(:, 2); r(:, 2)])) 1]);
+xlabel(ax, 'age of the fold (Lyapunov times)');  ylabel(ax, 'variance explained (R^2, unseen seeds)');
+kd3_legend(ax, 'northeast');
+T.head = {'age', 'folds', 'birth', 'birth 2.5%', 'birth 97.5%', 'best now', 'best now 2.5%', 'best now 97.5%', ...
+          'S at fold now', 'S now of the birth ray', 'mean ln S in strip', 'ln|m21| at fold', 'all four now', 'birth adds to all four'};
+c1 = @(f) subsref(g(f), struct('type', '()', 'subs', {{':', 1}}));
+T.rows = [x(:), g('n'), b, r, c1('N1'), c1('N2'), c1('N3'), c1('N4'), c1('allnow'), c1('add')];
+end
+
+function T = kd3_a13_panel_c(ax, R, S3)
+% birth minus best current, fold alone and counted, every medium
+C = kd3_palette();  md = R.media;  n = numel(md);
+nA = nnz(strcmp(R.vA.verdict, 'birth wins'));  nB = nnz(strcmp(R.vB.verdict, 'now wins'));
+T = kd3_T(sprintf('Alone: birth stretch wins in %d of %d media; counted: stretch now in %d', nA, n, nB), ...
+          sprintf('age %g Lyapunov time, %d seeds per medium; bars: 95%% over seeds; Holm-corrected', ...
+          S3.A13_MAIN_AGE, numel(S3.A13_SEEDS)));
+if isempty(ax), return; end
+kd3_plot(ax, [0 0], [0 n + 1], '--', C.ink2, '', 1);
+a = R.vA.diff;  b = R.vB.diff;
+for i = 1:n
+    kd3_plot(ax, a(i, 2:3), [i i] - 0.12, '-', C.blue, '', 2);
+    kd3_plot(ax, b(i, 2:3), [i i] + 0.12, '-', C.orange, '', 2);
+end
+kd3_plot(ax, a(:, 1), (1:n) - 0.12, 'o', C.blue, 'the fold alone', 1.2, 'MarkerSize', 7);
+kd3_plot(ax, b(:, 1), (1:n) + 0.12, 's', C.orange, 'counted in the strip', 1.2, 'MarkerSize', 7);
+set(ax, 'YTick', 1:n, 'YTickLabel', md, 'YDir', 'reverse', 'TickLabelInterpreter', 'none');
+ylim(ax, [0.4 n + 0.9]);
+xlabel(ax, 'R^2 of stretch at birth minus R^2 of the best stretch now');
+kd3_legend(ax, 'southeast');
+T.head = {'medium', 'alone: birth - now', '2.5%', '97.5%', 'Holm p', 'verdict', 'counted: birth - now', '2.5%', '97.5%', 'Holm p', 'verdict'};
+T.rows = [md(:), num2cell([a, R.vA.p_holm(:)]), R.vA.verdict(:), num2cell([b, R.vB.p_holm(:)]), R.vB.verdict(:)];
 end
 
 % ===================== colours and figure helpers: kd3_style_reference.m, copied verbatim =====================

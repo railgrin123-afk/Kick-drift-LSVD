@@ -650,6 +650,9 @@ def agree(g, ci, dci):
                 '(the score compares only raw ln S and u)')
     if m == 'none':
         return 'alignment score %s; the model has no gamma interval' % at[a]
+    if a == 'none' or m == 'undecided':
+        return ('alignment score %s, the model says %s: one of them is inconclusive, no contradiction'
+                % (at[a], m))
     return 'alignment score DISAGREES with the model: the score %s, the model says %s' % (at[a], m)
 
 
@@ -734,21 +737,24 @@ def one_mode(M, W, cfg):
 
 
 def synthetic(M, W, cfg):
-    """A11-synthetic: the real (t, ln S) of annealed seed 0 in the used windows; outcomes from the model
-    with k 1.5, s0 3.3, f_j 0.07, h_j 0.45, gamma 0 then 1 (MATLAB rng(12, 'twister')); free fit"""
-    i0 = M['seeds'].index(0)
-    keep = M['sid'] == i0
-    M1 = dict(t=M['t'][keep], lnS=M['lnS'][keep], sid=np.zeros(int(keep.sum()), int), seeds=[0], nsub=M['nsub'])
-    C = cells(M1, W, cfg)
-    x = M1['lnS'][C['inn']]; z = np.log(sdrift(M1['t'][C['inn']], cfg.tau))
+    """A11-synthetic / A11-power: the real (t, ln S) of every annealed seed in the used windows; 20 sets of
+    outcomes drawn from the model with k 1.5, s0 3.3, f_j 0.07, h_j 0.45 and gamma 0, then gamma 1 (MATLAB
+    rng(12, 'twister')); the free fit of each (no polish). Returns 2 x 20 recovered gammas (one draw on one
+    seed scatters too much to be held to a narrow tolerance)."""
+    nrep = 20; nW = W.shape[0]
+    C = cells(M, W, cfg)
+    x = M['lnS'][C['inn']]; z = np.log(sdrift(M['t'][C['inn']], cfg.tau))
     rs = matlab_stream(12)
-    g = [np.nan, np.nan]
+    g = np.full((2, nrep), np.nan)
+    lgt = lambda p: np.log(p / (1 - p))
     for q, gt in enumerate((0.0, 1.0)):
         P = 0.07 + (0.45 - 0.07) / (1 + np.exp(1.5 * (x - 3.3 - gt * z)))
-        y = np.bincount(C['ic'], weights=(rs.random_sample(x.size) < P).astype(float), minlength=C['n'].size)
-        F = fit(data(C, y), [1.0], 'free')
-        if F['ok']:
-            g[q] = float(F['gamma'])
+        th0 = np.array([np.log(1.5), 3.3, gt] + [lgt(0.07)] * nW + [lgt(0.38 / 0.93)] * nW, float)
+        for i in range(nrep):
+            y = np.bincount(C['ic'], weights=(rs.random_sample(x.size) < P).astype(float), minlength=C['n'].size)
+            F = fit(data(C, y), np.ones(len(M['seeds'])), 'free', th0)
+            if F['ok']:
+                g[q, i] = float(F['gamma'])
     return g
 
 
@@ -811,8 +817,19 @@ def ck(K, cid, what, expected, got, tol, kind, need='', note=''):
 
 def checks(A, cfg, Z):
     K = []
-    ck(K, 'A11-synthetic', 'free fit on outcomes drawn from the model (k 1.5, s0 3.3, f 0.07, h 0.45) at the real '
-       '(t, ln S) of annealed seed 0: recovered gamma for truth 0 and 1', [0, 1], Z['syn'], 0.25, 'abs', Z['syn_why'])
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')                    # all NaN when annealed was not read
+        sm = np.nanmean(Z['syn'], axis=1); ss = np.nanstd(Z['syn'], axis=1, ddof=1)
+        apart = np.nanmax(Z['syn'][0]) < np.nanmin(Z['syn'][1])
+    with np.errstate(invalid='ignore', divide='ignore'):
+        ck(K, 'A11-synthetic', 'free fit on 20 sets of outcomes drawn from the model (k 1.5, s0 3.3, f 0.07, h 0.45) at '
+           'the real (t, ln S) of every annealed seed: |mean recovered gamma - truth| in units of the scatter, truth 0 '
+           'and 1', 1, np.abs(sm - [0, 1]) / ss, 0, 'le', Z['syn_why'],
+           'mean gamma %.2f (truth 0) and %.2f (truth 1)' % (sm[0], sm[1]))
+    ck(K, 'A11-power', 'scatter (sd) of the recovered gamma for truth 0 and 1 if records were independent (they are '
+       'not: the real scatter over seeds is larger)', None, ss, 0, 'info', Z['syn_why'],
+       'these windows and seeds %s tell gamma = 0 from gamma = 1' % ('can at best' if apart else 'can NOT reliably')
+       if not Z['syn_why'] else '')
     dn = ', '.join('%g-%g' % (a, b) for a, b in Z['drop'])
     ck(K, 'A11-windows', 'every window used ends at or before Cf - MINLIFE - 1', Z['lim'], Z['wmax'], 0, 'le',
        'no mode was read' if np.isnan(Z['lim']) else '', ('dropped: ' + dn) if dn else '')
@@ -948,8 +965,9 @@ def fig_ab(plt, A, cfg, mode, which):
                                                       _ci(r['score_u'], r['score_u_ci']), _ci(r['score_diff'], dci))
     sub = ('%s, %s, %s %s, %s. Points: bins of %.2f with >= %d records (all seeds); bars: binomial 95%% (%s treated '
            'as independent; see A11c for the seed bootstrap); lines: free fit (gamma = %.2f) at each window\'s mean '
-           'ln S_drift(t). Score: variance of (p - f_j)/(h_j - f_j) across windows (per-window fit), mean over bins in '
-           '>= 3 windows; [seed bootstrap 95%%]. %s.%s'
+           'ln S_drift(t), dotted where the window has no drawn bin. Score: variance of (p - f_j)/(h_j - f_j) across '
+           'windows (per-window fit), mean over bins in >= 3 windows; '
+           '[seed bootstrap 95%%]. %s.%s'
            % (mode, seeds_text(o['seeds']), big(o['ncaus']), cfg.unit, o['primary'], cfg.bin, cfg.min_bin, cfg.unit,
               F['gamma'], r['agree'], cfg.unit_note))
     Bx = o['bins'][which]
@@ -973,7 +991,11 @@ def fig_ab(plt, A, cfg, mode, which):
         ax.plot(xc[ok], p[ok], 'o', color=cols[j], ms=4,
                 label='cycles %g-%g (%s %s)' % (o['W'][j, 0], o['W'][j, 1], big(o['nj'][j]), cfg.unit))
         Pc = F['f'][j] + (F['h'][j] - F['f'][j]) / (1 + np.exp(F['k'] * (xs + shift(j) - F['s0'] - F['gamma'] * o['zbar'][j])))
-        ax.plot(xs, Pc, '-', color=cols[j], lw=1.6)
+        ins = np.zeros(xs.size, bool)
+        if ok.any():
+            ins = (xs >= Bx['lo'][ok].min()) & (xs <= Bx['lo'][ok].max() + cfg.bin)
+        ax.plot(xs, np.where(ins, Pc, np.nan), '-', color=cols[j], lw=1.8)
+        ax.plot(xs, np.where(ins, np.nan, Pc), ':', color=cols[j], lw=1.0)    # beyond the window's data
         Pb = F['f'][j] + (F['h'][j] - F['f'][j]) / (1 + np.exp(F['k'] * (xc + shift(j) - F['s0'] - F['gamma'] * o['zbar'][j])))
         for b in np.flatnonzero(N[j] > 0):
             rows.append([o['W'][j, 0], o['W'][j, 1], Bx['lo'][b], Bx['lo'][b] + cfg.bin, N[j, b], H[j, b], p[b], lo[b],
@@ -1109,7 +1131,7 @@ def main(argv=None):
              cfg.boot_rng))
     if cfg.source == 'matlab' and _h5py() is None:
         raise SystemExit('A11: --source matlab needs h5py (pip install h5py)')
-    Z = dict(syn=[np.nan, np.nan], syn_why='needs annealed seed 0 in --modes and --seeds', drop=[], lim=np.nan,
+    Z = dict(syn=np.full((2, 1), np.nan), syn_why='needs annealed in --modes', drop=[], lim=np.nan,
              wmax=np.nan)
     A = {}
     for mode in cfg.modes:
@@ -1124,9 +1146,10 @@ def main(argv=None):
         Z['drop'] = sorted(set(Z['drop']) | {tuple(v) for v in drop})
         Z['lim'] = lim if np.isnan(Z['lim']) else min(Z['lim'], lim)
         Z['wmax'] = W[-1, 1] if np.isnan(Z['wmax']) else max(Z['wmax'], W[-1, 1])
-        if mode == 'annealed' and 0 in M['seeds']:
+        if mode == 'annealed':
             Z['syn'] = synthetic(M, W, cfg); Z['syn_why'] = ''
-            print('  A11-synthetic: recovered gamma %.3f (truth 0) and %.3f (truth 1)' % tuple(Z['syn']))
+            print('  A11-synthetic: mean recovered gamma %.3f (truth 0) and %.3f (truth 1)'
+                  % tuple(np.nanmean(Z['syn'], axis=1)))
         A[mode] = one_mode(M, W, cfg)
         del M
     if not A:
