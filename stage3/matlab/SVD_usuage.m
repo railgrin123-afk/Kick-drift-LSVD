@@ -25,7 +25,8 @@
 %      A9  the halfway S of P7 as a rank of the caustics' S, window by window.
 %      A10 algebraic or exponential stretching: free flight alone stretches like N
 %          (S_drift(N) = (sqrt(4 + (N Tau)^2) + N Tau) / 2), chaos like e^(lambda N). Per ray and
-%          medium (annealed, quenched, cosine): growth-law class, shares below m * S_drift(N), the
+%          medium (annealed, quenched, cosine): growth-law class, shares below m * S_drift(N) (also
+%          against chance: independent random matrices with the same kick slopes), the
 %          finite-time exponents, fixed points of the frozen kick, and P7's branch chance against
 %          ln(S / S_drift). Only with S3.A10_ONLY (run 5 below).
 %      A11 does the stretch at which caustics stop forming branches (S*) move with birth time?
@@ -78,7 +79,9 @@
 %       Status: A12 and A13 were run in GNU Octave 8.4 and agree with separate Python code on seeds
 %       200-201 and 300-339; they have not been run in MATLAB. Seeds 2000-2039 were never looked at.
 %       Changed after that and only parsed, not run: the S_TRY verdict (kd3_a12_choice), the bars of
-%       A12b, the titles of A12d and A12e, and the following of a lone fold (kd3_a13_seed).
+%       A12b, the titles of A12d and A12e, the following of a lone fold (kd3_a13_seed), and two added
+%       controls: brightness at birth in A12 (kd3_a12_predict, A12f) and chance in A10
+%       (kd3_a10_chance, A10h).
 %    RUN.MAIN = true runs the stage-2 script first, exactly as before; Stage 3 then runs
 %    after it (RUN.STAGE3). Stage 3 never reads the main run's results.
 %    Output: S3.FOLDER (figures_stage3/) in the folder MATLAB is in.
@@ -113,13 +116,14 @@
 %    A9a_halfway_by_window         A9b_rank_by_window
 %    A10a_<mode>_semilog           A10b_<mode>_loglog           A10c_below_free_flight
 %    A10d_<mode>_ftle              A10e_class_shares            A10f_<mode>_class_map
-%    A10g_branch_chance_vs_free_flight
+%    A10g_branch_chance_vs_free_flight                          A10h_below_free_flight_vs_chance
 %    (A10 figures are drawn only by S3.A10_ONLY, run 5; S3.REPLOT_ONLY does not redraw them.)
 %    A11a_<mode>_raw               A11b_<mode>_drift            A11c_<mode>_Sstar
 %    A11d_gamma_by_definition
 %    (A11 figures are drawn only by S3.A11_ONLY, run 6; S3.REPLOT_ONLY does not redraw them.)
 %    A12a_<mode>_life_vs_stretch   A12b_<mode>_same_stretch_other_time
 %    A12c_<mode>_best_predictor    A12d_<mode>_even_odds_stretch  A12e_<mode>_choice_of_S
+%    A12f_<mode>_equal_brightness
 %    A13a_fold_alone_by_age        A13b_counted_by_age          A13c_birth_minus_now
 %    (A3 is drawn as P5-P7.)
 %  ----------------------------------------------------------------------
@@ -13447,6 +13451,7 @@ for i = 1:numel(mu)
     P.share_drift(i, :) = mean(lnS <= log(mu(i)) + ld, 1);
 end
 P.share2 = mean(lnS <= log(2), 1);
+P.share_rm = kd3_a10_chance(kd3_a10_kicks(mode, seed, C, S3), log(mu(:)) + ld, S3, ph);   % the same by chance
 % (c)
 HN = S3.A10_HIST_N(:).';
 edges = (-10:80) * 0.005;  nb = numel(edges) - 1;
@@ -13495,6 +13500,31 @@ end
 P.fp = [];
 if any(strcmp(mode, {'quenched', 'cosine'}))
     P.fp = kd3_a10_fixed_points(kd3_a10_frozen_kick(mode, seed, S3), ph);
+end
+end
+
+function sh = kd3_a10_chance(kk, lc, S3, ph)
+% Chance for part (b): products of independent random Jacobians whose slopes are drawn from every
+% pixel of these kicks, so nothing remembers where a ray was. The model of P1 (kd3_tracers:
+% RM_SAMPLES products, stream mt19937ar with RM_SEED), scored against cuts that move with N.
+% lc: ln of the cut, one row per multiple, column N + 1 = cycle N. sh: the shares, same size.
+% Annealed kicks are drawn anew every cycle, independent of where the rays are, so there the rays
+% should agree with chance up to the finite kicks of a seed: a check. Quenched and cosine repeat one
+% kick, so a difference there comes from the repetition.
+Rw = ph.cols;  Tau = ph.Tau;  C = size(lc, 2) - 1;
+sl = zeros(Rw * C, 1);
+for i = 1:C, sl((i - 1) * Rw + (1:Rw)) = circshift(kk{i}, -1) - kk{i}; end
+rsm = RandStream('mt19937ar', 'Seed', S3.RM_SEED);
+M = S3.RM_SAMPLES;
+a = ones(M, 1);  b = zeros(M, 1);  c = zeros(M, 1);  d = ones(M, 1);
+sh = double(lc >= 0);                                  % cycle 0: S = 1; the other columns follow
+for N = 1:C
+    fs = sl(randi(rsm, numel(sl), M, 1));
+    g = 1 + Tau * fs;
+    a2 = g .* a + Tau * c;  b2 = g .* b + Tau * d;
+    c = fs .* a + c;        d = fs .* b + d;
+    a = a2;  b = b2;
+    sh(:, N + 1) = mean(log(kd3_sigma(a, b, c, d)) <= lc(:, N + 1).', 1).';
 end
 end
 
@@ -13685,6 +13715,15 @@ end
 o.rate_drift_m = NaN(1, nm);  o.rate_drift_sd = NaN(1, nm);
 for m = 1:nm, [o.rate_drift_m(m), o.rate_drift_sd(m)] = kd3_mean_sd(o.rate_drift(:, m)); end
 [o.rate2_m, o.rate2_sd] = kd3_mean_sd(o.rate2);
+% (b) against chance (kd3_a10_chance). vs_rm: share / chance per cycle (mean share over mean chance;
+% lo, hi: smallest and largest seed). win_rm: per seed, mean share / mean chance over A10_RATE_WIN
+% (means first, so a cycle with a zero share still counts)
+RM = cellfun(@(p) p.share_rm, Ps, 'UniformOutput', false);  RM = cat(3, RM{:});
+o.share_rm_mean = mean(RM, 3);
+q = SD ./ RM;  q(RM == 0) = NaN;
+o.vs_rm = o.share_drift_mean ./ o.share_rm_mean;  o.vs_rm(o.share_rm_mean == 0) = NaN;
+o.vs_rm_lo = min(q, [], 3);  o.vs_rm_hi = max(q, [], 3);
+o.win_rm = reshape(mean(SD(:, Nr + 1, :), 2) ./ mean(RM(:, Nr + 1, :), 2), nm, ns).';
 % (c) finite-time exponents: pooled counts as a density (per ray of all seeds, per unit lambda)
 o.hist_N = p1.hist_N;  o.edges = p1.edges;
 H = cellfun(@(p) p.hist, Ps, 'UniformOutput', false);  H = sum(cat(3, H{:}), 3);
@@ -13812,6 +13851,21 @@ for mo = {'quenched', 'cosine'}
                'summed over %s: elliptic, hyperbolic, all sign changes'], mo{1}, kd3_seeds_text(a.seeds(ok))), ...
                [], [sum(a.n_ell(ok)), sum(a.n_hyp(ok)), sum(a.n_total(ok))], [], 'info', src, '', nt);
 end
+for mo = {'annealed', 'quenched', 'cosine'}
+    if ~isfield(R.m, mo{1}) || ~isfield(R.m.(mo{1}), 'a10') || ~isfield(R.m.(mo{1}).a10, 'win_rm'), continue; end
+    a = R.m.(mo{1}).a10;  v = a.win_rm(:, kd3_a10_one(a));
+    K = kd3_ck(K, ['A10-chance-' mo{1}], sprintf(['%s: share of rays with S_N <= %g S_drift(N) over the same share for ' ...
+               'independent random matrices, cycles %d-%d: mean, smallest and largest seed'], mo{1}, ...
+               a.mult(kd3_a10_one(a)), a.rate_win(1), a.rate_win(2)), [], [mean(v), min(v), max(v)], [], 'info', src, '', ...
+               kd3_ternary(strcmp(mo{1}, 'annealed'), 'near 1 is expected: a fresh kick every cycle has no memory', ...
+                           'a value away from 1 comes from repeating the same kick'));
+end
+end
+
+function j = kd3_a10_one(a)
+% the row of the multiple 1 of S_drift (the first row when 1 is not in A10_DRIFT_MULT)
+j = find(abs(a.mult - 1) < 1e-12, 1);
+if isempty(j), j = 1; end
 end
 
 % ------------------------------------------------------------------------- A10 figures
@@ -13831,6 +13885,7 @@ for i = 1:numel(md), L(end + 1, :) = {sprintf('A10d_%s_ftle', md{i}), @(ax, R, S
 L(end + 1, :) = {'A10e_class_shares', @kd3_a10_panel_e};
 for i = 1:numel(md), L(end + 1, :) = {sprintf('A10f_%s_class_map', md{i}), @(ax, R, S3) kd3_a10_panel_f(ax, R, S3, md{i})}; end %#ok<AGROW>
 L(end + 1, :) = {'A10g_branch_chance_vs_free_flight', @kd3_a10_panel_g};
+L(end + 1, :) = {'A10h_below_free_flight_vs_chance', @kd3_a10_panel_h};
 want = true(size(L, 1), 1);
 if iscell(S3.FIGS) || ~strcmpi(S3.FIGS, 'all')
     pre = cellstr(S3.FIGS);
@@ -14013,6 +14068,39 @@ end
 xlim(ax, [0 a1.C]);
 xlabel(ax, 'cycle N');  ylabel(ax, 'share of rays');
 kd3_legend(ax, 'southwest');
+T.head = head;  T.rows = X;
+end
+
+function T = kd3_a10_panel_h(ax, R, S3) %#ok<INUSD>
+% A10h: the share of A10c with S_N <= S_drift(N) divided by the same share by chance (independent
+% random matrices with the kicks' own slopes, kd3_a10_chance), one line per mode
+C = kd3_palette();
+md = kd3_a10_modes(R);
+md = md(cellfun(@(m) isfield(R.m.(m).a10, 'vs_rm'), md));
+if isempty(md), T = kd3_missing(ax, 'A10h', 'no chance curve in these results: run A10 again');  return; end
+a1 = R.m.(md{1}).a10;  w = a1.rate_win;  j1 = kd3_a10_one(a1);
+parts = cellfun(@(m) sprintf('%.3g (%s)', mean(R.m.(m).a10.win_rm(:, j1)), m), md, 'UniformOutput', false);
+mt = kd3_ternary(a1.mult(j1) == 1, '', sprintf('%g ', a1.mult(j1)));
+T = kd3_T(sprintf('Share with S_N \\leq %sS_{drift}(N) over chance: %s', mt, strjoin(parts, ', ')), ...
+          sprintf(['%s; title: cycles %d-%d; shading: min-max over seeds; chance: independent random matrices, ' ...
+                   'same slopes\n1 is expected for annealed (no memory, a check); away from 1 in the others: the ' ...
+                   'repeated kick'], kd3_seeds_text(a1.seeds), w(1), w(2)));
+if isempty(ax), return; end
+set(ax, 'YScale', 'log');
+kd3_plot(ax, [0 a1.C], [1 1], '--', C.ink2, 'chance', 1.2);
+head = {'cycle'};  X = a1.N(:);
+for i = 1:numel(md)
+    a = R.m.(md{i}).a10;  col = kd3_mcol(md{i});
+    if ~a.one_run, kd3_spread(ax, a.N, kd3_pos(a.vs_rm_lo(j1, :)), kd3_pos(a.vs_rm_hi(j1, :)), col); end
+    kd3_plot(ax, a.N, kd3_pos(a.vs_rm(j1, :)), '-', col, md{i}, 2);
+    head = [head, {sprintf('%s share', md{i}), sprintf('%s share by chance', md{i}), sprintf('%s ratio', md{i}), ...
+                   sprintf('%s ratio min', md{i}), sprintf('%s ratio max', md{i})}]; %#ok<AGROW>
+    X = [X, a.share_drift_mean(j1, :).', a.share_rm_mean(j1, :).', a.vs_rm(j1, :).', a.vs_rm_lo(j1, :).', ...
+         a.vs_rm_hi(j1, :).']; %#ok<AGROW>
+end
+xlim(ax, [0 a1.C]);
+xlabel(ax, 'cycle N');  ylabel(ax, 'share of rays / share by chance');
+kd3_legend(ax, 'northwest');
 T.head = head;  T.rows = X;
 end
 
@@ -15511,6 +15599,12 @@ function R = kd3_a12_only(S3)
 %   birth time matters too  adding the curve to ln S gains more than 10 % of what ln S gains
 %                  (and the interval is above 0); it adds nothing that matters when the whole
 %                  interval is below that 10 %; anything else is undecided;
+%   equal brightness        a control for "stretch matters": the ln S coefficient is taken again with
+%                  brightness at birth (ln amount and its square) in the fit next to the time curve.
+%                  Below 0 (95 % interval): stretch is not just a stand-in for being born bright.
+%                  Otherwise it is "not shown": low stretch may act through brightness or only go
+%                  with it, and this test cannot tell which. It changes no other verdict. Added from
+%                  reading the code, not from any result;
 %   the first births        everything is scored again for births after cycle A12_AFTER;
 %   choice of a low-stretch value   (kd3_a12_choice) no lifetime cutoff: the S that best splits
 %                  ln(visible life). S = A12_S_TRY is "supported as a choice" when (1) it lies in the
@@ -15570,6 +15664,7 @@ for mi = 1:numel(S3.A12_MODES)
     L(end + 1, :) = {sprintf('A12c_%s_best_predictor', md), @(ax, R, S3) kd3_a12_panel_c(ax, R, S3, md)}; %#ok<AGROW>
     L(end + 1, :) = {sprintf('A12d_%s_even_odds_stretch', md), @(ax, R, S3) kd3_a12_panel_d(ax, R, S3, md)}; %#ok<AGROW>
     L(end + 1, :) = {sprintf('A12e_%s_choice_of_S', md), @(ax, R, S3) kd3_a12_panel_e(ax, R, S3, md)}; %#ok<AGROW>
+    L(end + 1, :) = {sprintf('A12f_%s_equal_brightness', md), @(ax, R, S3) kd3_a12_panel_f(ax, R, S3, md)}; %#ok<AGROW>
 end
 kd3_p1_figures(L, R, S3, 'A12');
 end
@@ -15771,10 +15866,13 @@ function o = kd3_a12_predict(t0, life, lS, h, is, nS, W, S3, ph)
 n = numel(t0);  u = ones(n, 1);
 y = double(life >= S3.A12_LONG - 1e-9);
 tc = [t0 log(t0)];                                         % birth time as a curve
-PX = {u, [u lS], [u tc], [u lS tc], [u lS - log(kd3_a10_sdrift(t0, ph.Tau))], [u log(h)], [u t0]};
+hb = log(h) - mean(log(h));  hb = [hb hb.^2];              % brightness at birth as a curve
+PX = {u, [u lS], [u tc], [u lS tc], [u lS - log(kd3_a10_sdrift(t0, ph.Tau))], [u log(h)], [u t0], ...
+      [u tc hb], [u lS tc hb]};
 o = struct('n', n);
 o.pred = {'no predictor', 'S at birth', 'birth time (curve)', 'S + birth time (curve)', 'S / S_drift', ...
-          'brightness at birth', 'birth time (straight line)'};
+          'brightness at birth', 'birth time (straight line)', 'birth time + brightness', ...
+          'S + birth time + brightness'};
 grp = mod(is - 1, 5);
 G = zeros(numel(PX), nS);                                  % summed loss per seed
 for j = 1:numel(PX)
@@ -15793,26 +15891,35 @@ o.gain = zeros(numel(PX), 3);                              % gain over "no predi
 for j = 1:numel(PX), o.gain(j, :) = dif(1, j); end
 o.add_time = dif(2, 4);                                    % what the time curve adds to S
 o.add_S = dif(3, 4);                                       % what S adds to the time curve
+o.add_S_b = dif(8, 9);                                     % what S adds to the time and brightness curves
 o.S_vs_time = dif(3, 2);                                   % > 0: S alone beats the time curve alone
 o.S_vs_drift = dif(5, 2);                                  % > 0: raw S beats S / S_drift
 o.margin = 0.1 * max(o.gain(2, 1), 0);
 o.La = S3.A12_LONG_ALL;
 o.coef = NaN(numel(o.La), 3);                              % ln S at equal birth time: value, lo, hi
+o.coef_b = o.coef;                                         % the same at equal brightness at birth too
 for i = 1:numel(o.La)
     yi = double(life >= o.La(i) - 1e-9);
-    b0 = kd3_a12_logit(PX{4}, yi, u);
-    bb = NaN(size(W, 1), 1);
-    for b = 1:size(W, 1)
-        q = kd3_a12_logit(PX{4}, yi, W(b, is).');
-        bb(b) = q(2);
-    end
-    o.coef(i, :) = [b0(2), kd3_quantile(bb, [0.025 0.975])];
+    o.coef(i, :) = kd3_a12_coef(PX{4}, yi, is, W);
+    o.coef_b(i, :) = kd3_a12_coef(PX{9}, yi, is, W);
 end
 i = find(o.La == S3.A12_LONG, 1);
 if isempty(i), i = 1; end
 o.S_matters = o.coef(i, 3) < 0;
+o.S_matters_b = o.coef_b(i, 3) < 0;                        % the brightness control (rules in kd3_a12_only)
 o.time_matters = o.add_time(2) > 0 && o.add_time(1) > o.margin;
 o.time_small = o.add_time(3) < o.margin;                   % the whole interval is below the margin
+end
+
+function c = kd3_a12_coef(X, y, is, W)
+% the coefficient of column 2 of X (ln S) with its 95 % interval over resampled seeds
+b0 = kd3_a12_logit(X, y, ones(size(y)));
+bb = NaN(size(W, 1), 1);
+for b = 1:size(W, 1)
+    q = kd3_a12_logit(X, y, W(b, is).');
+    bb(b) = q(2);
+end
+c = [b0(2), kd3_quantile(bb, [0.025 0.975])];
 end
 
 function o = kd3_a12_choice(life, lS, is, nS, W, S3)
@@ -15891,6 +15998,10 @@ elseif p.S_matters, s = 'stretch matters at equal birth time; whether birth time
 elseif p.time_matters, s = 'birth time matters; stretch not shown to matter at equal birth time';
 else, s = 'undecided';
 end
+if p.S_matters && p.S_matters_b, s = [s '; stretch still matters at equal brightness at birth'];
+elseif p.S_matters, s = [s '; NOT shown at equal brightness at birth (stretch may act through it or only go with it)'];
+elseif p.S_matters_b, s = [s '; stretch matters only when brightness at birth is held equal too'];
+end
 end
 
 function kd3_a12_print(o)
@@ -15913,7 +16024,9 @@ for w = {'all', 'after'}
     fprintf('    raw S minus S / S_drift:        %.4f [%.4f, %.4f] (above 0: raw S is better)\n', p.S_vs_drift);
     for i = 1:numel(p.La)
         fprintf('    life >= %d: doubling S at equal birth time multiplies the odds by %.2f [%.2f, %.2f]\n', p.La(i), 2.^p.coef(i, :));
+        fprintf('              ... and at equal brightness at birth too: by %.2f [%.2f, %.2f]\n', 2.^p.coef_b(i, :));
     end
+    fprintf('    S adds to birth time + brightness: %.4f [%.4f, %.4f]\n', p.add_S_b);
 end
 fprintf('  stretch with even odds of a long life (below 1 = never even odds, since S >= 1):\n');
 for i = 1:size(o.cut, 1)
@@ -15941,6 +16054,9 @@ K = kd3_ck(K, 'A12-count', 'branches at the main definition (at least 500 for a 
 K = kd3_ck(K, 'A12-seeds', 'seeds that gave branches', [], numel(o.seeds), 0, 'info', src, '', '');
 K = kd3_ck(K, 'A12-stretch', 'stretch at equal birth time: the odds of a long life are multiplied by this when S doubles', [], ...
            2.^o.all.coef(max([find(o.all.La == 3, 1), 1]), :), 0, 'info', src, '', kd3_a12_verdict(o.all));
+K = kd3_ck(K, 'A12-brightness', 'the same at equal birth time AND equal brightness at birth', [], ...
+           2.^o.all.coef_b(max([find(o.all.La == 3, 1), 1]), :), 0, 'info', src, '', ...
+           kd3_ternary(o.all.S_matters_b, 'stretch matters at equal brightness', 'not shown at equal brightness'));
 K = kd3_ck(K, 'A12-choice', 'the S that best splits short from long visible lives, with its 95 % interval', [], o.choice.best, 0, ...
            'info', src, '', kd3_ternary(o.choice.supported, 'S_TRY supported as a choice', 'S_TRY not supported'));
 K = kd3_ck(K, 'A12-choice-after', 'the same for births after the first cycles', [], o.choice_after.best, 0, 'info', src, '', ...
@@ -16009,6 +16125,7 @@ elseif o.all.S_matters, ttl = 'At equal birth time, more stretch at birth means 
 elseif o.all.time_matters, ttl = 'Birth time matters; stretch is not shown to matter at equal birth time';
 else, ttl = 'Stretch against birth time: not decided';
 end
+if o.all.S_matters && ~o.all.S_matters_b, ttl = [ttl sprintf('\n(stretch not shown to matter at equal brightness)')]; end
 T = kd3_T(ttl, sprintf(['%s, %d seeds, %s branches; groups under %d left out; bars: 95%% over seeds ' ...
           '(no bar where the share is 0 or 1)'], o.mode, numel(o.seeds), kd3_big(o.n), S3.A12_MIN_N));
 if isempty(ax), return; end
@@ -16061,6 +16178,34 @@ ylim(ax, [0.4 numel(j) + 0.6]);
 xlabel(ax, 'gain over no predictor (log loss per branch; right is better)');
 T.head = {'predictor', 'held-out log loss', 'gain', 'gain 2.5%', 'gain 97.5%'};
 T.rows = [p.pred(:), num2cell([p.loss(:), p.gain])];
+end
+
+function T = kd3_a12_panel_f(ax, R, S3, mode)
+% A12f: what doubling the stretch at birth does to the odds of a long life, at equal birth time, and
+% at equal birth time and equal brightness at birth, for every long-life cutoff
+o = R.m.(mode);  C = kd3_palette();  p = o.all;  La = p.La(:).';
+if p.S_matters && p.S_matters_b, ttl = 'More stretch at birth: shorter visible life, also at equal brightness at birth';
+elseif p.S_matters, ttl = 'Between branches born equally bright, stretch at birth is not shown to matter';
+elseif p.S_matters_b, ttl = 'Stretch at birth matters only between branches born equally bright';
+else, ttl = 'Stretch at birth is not shown to matter, with or without equal brightness';
+end
+T = kd3_T(ttl, sprintf(['%s, %d seeds, %s branches; title: lives of %g cycles or more; bars: 95%% over seeds\n' ...
+          'below 1: more stretch, shorter life'], o.mode, numel(o.seeds), kd3_big(o.n), S3.A12_LONG));
+if isempty(ax), return; end
+set(ax, 'YScale', 'log');
+col = kd3_mcol(mode);  A = 2.^p.coef;  B = 2.^p.coef_b;
+xr = [min(La) - 0.5, max(La) + 0.5];
+kd3_plot(ax, xr, [1 1], '--', C.ink2, 'no effect', 1);
+kd3_a11_vbars(ax, La - 0.07, A(:, 2), A(:, 3), col);
+kd3_plot(ax, La - 0.07, A(:, 1), 'o', col, 'at equal birth time', 1.4, 'MarkerSize', 7);
+kd3_a11_vbars(ax, La + 0.07, B(:, 2), B(:, 3), C.ink);
+kd3_plot(ax, La + 0.07, B(:, 1), 's', C.ink, 'at equal birth time and brightness at birth', 1.4, 'MarkerSize', 7);
+xlim(ax, xr);  set(ax, 'XTick', unique(La));
+xlabel(ax, 'a long life: visible for at least this many cycles');
+ylabel(ax, 'odds of a long life when S at birth doubles (times)');
+kd3_legend(ax, 'best');
+T.head = {'life at least', 'odds x, equal birth time', '2.5%', '97.5%', 'odds x, equal birth time and brightness', '2.5%', '97.5%'};
+T.rows = [La(:), A, B];
 end
 
 function T = kd3_a12_panel_d(ax, R, S3, mode)

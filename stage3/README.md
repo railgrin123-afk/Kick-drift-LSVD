@@ -43,9 +43,11 @@ Status: A12 and A13 were run in GNU Octave 8.4 before the changes listed below (
 
 - **A12**: what sets how long a branch stays visible: stretch at birth, birth time or S / S_drift(t)? Scored on seeds the fit never saw.
 - **A12, choice of S**: S = `S3.A12_S_TRY` (2) is "supported" only when it lies in the 95 % interval of the best split, is not worse than that split by more than 10 % of its R^2 on unseen seeds, predicts there by itself (R^2 interval above 0), and branches at or below it live longer.
+- **A12, equal brightness** (control): is "stretch matters" only a stand-in for being born bright? The ln S coefficient is taken again with brightness at birth (ln amount and its square) in the fit next to the birth-time curve. Its 95 % interval below 0: stretch still matters between branches born equally bright. Otherwise "not shown": low stretch may act through brightness or only go with it, and this test cannot tell which. No other verdict changes. The rule was written from the code, before any run on seeds 2000:2039. Figure A12f.
+- **A10, chance** (control): the share with S <= S_drift(N) divided by the same share for independent random matrices with the same kick slopes. Annealed kicks have no memory, so about 1 is expected there (a check, not a finding); a ratio away from 1 for quenched or cosine comes from repeating the same kick. Figure A10h.
 - **A13**: does a fold's brightness follow its stretch at birth or its stretch now? For the fold alone and for what is counted in a strip.
 
-Changed after the Octave runs: the last two conditions of the S = 2 rule; the A12b bars (whole seeds resampled instead of Wilson); the titles of A10a, A12d and A12e; a lone fold is now followed from its first moment (`kd3_a13_seed`, so A13 files made earlier are computed again).
+Changed after the Octave runs: the last two conditions of the S = 2 rule; the A12b bars (whole seeds resampled instead of Wilson); the titles of A10a, A12d and A12e; a lone fold is now followed from its first moment (`kd3_a13_seed`, so A13 files made earlier are computed again); the two controls above. A12 files made earlier stay valid: the control only adds to the analysis.
 
 Quick try, not for the paper (put these after the "Paper 1 tests" settings block):
 
@@ -80,7 +82,7 @@ In MATLAB the same analysis runs with `S3.A11_ONLY = true` (run 6 in the file he
 
 ### A10 (growth laws), stand-alone
 
-`python -m kdpy.a10_growth` from `stage3/`: per ray and medium (annealed, quenched, cosine) the growth of S against free flight S_drift(N) = (sqrt(4 + (N Tau)^2) + N Tau) / 2, shares below m * S_drift, finite-time exponents, a per-ray bounded / free-flight-like / exponential / unclear class from the fitted slope p of ln S against ln N (`--p-max`), fixed points of the frozen kick, and P7's branch chance against ln(S / S_drift). ln S comes from the MATLAB run files (`--runs`, default `figures_stage3/runs`, `tr.lnS`) when they hold it, otherwise it is simulated here. Reading MATLAB -v7.3 files needs `h5py`; without it every run is simulated and the branch-chance part is skipped. `--njit` must equal the MATLAB run's `S3.PHYS.nJit` (default: 25,600). Output: PNG + CSV per figure, `a10_results.npz` and `checks_a10.csv` in `--out` (default `figures_stage3/python_a10`). Untested: `py_compile` only.
+`python -m kdpy.a10_growth` from `stage3/`: per ray and medium (annealed, quenched, cosine) the growth of S against free flight S_drift(N) = (sqrt(4 + (N Tau)^2) + N Tau) / 2, shares below m * S_drift (also against chance: independent random matrices with the same kick slopes, `--rm-samples`, `--rm-seed`), finite-time exponents, a per-ray bounded / free-flight-like / exponential / unclear class from the fitted slope p of ln S against ln N (`--p-max`), fixed points of the frozen kick, and P7's branch chance against ln(S / S_drift). ln S comes from the MATLAB run files (`--runs`, default `figures_stage3/runs`, `tr.lnS`) when they hold it, otherwise it is simulated here. Reading MATLAB -v7.3 files needs `h5py`; without it every run is simulated and the branch-chance part is skipped. `--njit` must equal the MATLAB run's `S3.PHYS.nJit` (default: 25,600). Output: PNG + CSV per figure, `a10_results.npz` and `checks_a10.csv` in `--out` (default `figures_stage3/python_a10`). Untested: `py_compile` only.
 
 ## Run order
 

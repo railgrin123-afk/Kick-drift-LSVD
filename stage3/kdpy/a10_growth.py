@@ -11,7 +11,9 @@ a chaotic ray grows like e^(lambda N). Per medium (annealed, quenched, cosine) a
 
   (a) percentiles of ln S per cycle and the mean
   (b) shares with S_N <= m * S_drift(N) (m in --drift-mult) and with S_N <= 2, and their
-      decay rates (slope of ln share over --rate-win, zeros skipped)
+      decay rates (slope of ln share over --rate-win, zeros skipped); the first also against
+      chance: products of independent random Jacobians with the slopes of the same kicks (the
+      draws are numpy's, not MATLAB's, so the chance shares agree only within their sampling error)
   (c) finite-time exponents ln S_N / N at --hist-n on edges -0.05:0.005:0.40
   (d) per-ray least-squares fits over --fit: ln S = c1 + lambda N (rssE) and ln S = c2 + p ln N
       (rssA); classes bounded / free-flight-like / exponential / unclear from p and lambda
@@ -98,6 +100,8 @@ def parse_args(argv=None):
     p.add_argument('--p7-min', type=int, default=100, help='S3.P7_MIN')
     p.add_argument('--pct', default='1,5,10,25,50,75,90', help='S3.A10_PCT')
     p.add_argument('--drift-mult', default='1,2', help='S3.A10_DRIFT_MULT')
+    p.add_argument('--rm-samples', type=int, default=400000, help='S3.RM_SAMPLES (chance: random products per seed)')
+    p.add_argument('--rm-seed', type=int, default=7, help='S3.RM_SEED')
     p.add_argument('--hist-n', default='5,10,20,40,60', help='S3.A10_HIST_N')
     p.add_argument('--fit', default='20,60', help='S3.A10_FIT')
     p.add_argument('--rate-win', default='20,60', help='S3.A10_RATE_WIN')
@@ -115,6 +119,7 @@ def parse_args(argv=None):
         kappa_kicks=a.kappa_kicks, p8_cycle=a.p8_cycle, thresholds=_floats(a.thresholds),
         widths=[int(v) for v in _floats(a.widths)], band_rows=_ints(a.band_rows), nsub=a.nsub,
         p7_min=a.p7_min, pct=_floats(a.pct), drift_mult=_floats(a.drift_mult),
+        rm_samples=a.rm_samples, rm_seed=a.rm_seed,
         hist_n=_ints(a.hist_n), fit=_ints(a.fit), rate_win=_ints(a.rate_win), p_max=a.p_max,
         p_flat=a.p_flat, bounded_s=a.bounded_s, lam_min=a.lam_min, dpi=a.dpi,
         figs=[f.strip() for f in a.figs.split(',') if f.strip()], no_figures=a.no_figures)
@@ -141,6 +146,8 @@ def validate(cfg):
         raise SystemExit('A10: every --hist-n must lie in 1..--cycles (%d)' % C)
     if any(m <= 0 for m in cfg.drift_mult):
         raise SystemExit('A10: --drift-mult must be positive')
+    if cfg.rm_samples < 1:
+        raise SystemExit('A10: --rm-samples must be positive')
     if any(q <= 0 or q >= 100 for q in cfg.pct):
         raise SystemExit('A10: --pct must lie between 0 and 100')
     if not cfg.p_max > cfg.p_flat:
@@ -448,6 +455,22 @@ def fixed_points(dp, prm):
                 n_hyp=int((~ell).sum()), n_total=nt)
 
 
+def chance(kk, lc, cfg, prm):
+    """kd3_a10_chance: shares with ln S <= lc for products of independent random Jacobians whose slopes
+    are drawn from every pixel of the kicks kk. lc: ln of the cut, multiples x (C + 1). Annealed kicks
+    have no memory, so the rays should agree there (a check); quenched and cosine repeat one kick, so
+    a difference there comes from the repetition."""
+    sl = np.concatenate([np.roll(k, -1) - k for k in kk])
+    rng = np.random.default_rng(cfg.rm_seed); M = cfg.rm_samples; Tau = prm.Tau
+    a = np.ones(M); b = np.zeros(M); c = np.zeros(M); d = np.ones(M)
+    sh = (lc >= 0).astype(float)                         # cycle 0: S = 1; the other columns follow
+    for N in range(1, lc.shape[1]):
+        f = rng.choice(sl, M); g = 1 + Tau * f
+        a, b, c, d = g * a + Tau * c, g * b + Tau * d, f * a + c, f * b + d
+        sh[:, N] = np.mean(np.log(E.sigma_max(a, b, c, d))[None, :] <= lc[:, N, None], axis=1)
+    return sh
+
+
 def seed_a10(lnS, mode, seed, cfg, prm):
     """kd3_a10_seed: parts (a)-(e) for one (mode, seed); lnS rays x (C + 1), column N = cycle N"""
     lnS = np.asarray(lnS, np.float64)
@@ -463,6 +486,7 @@ def seed_a10(lnS, mode, seed, cfg, prm):
     P['mult'] = mu
     P['share_drift'] = np.stack([np.mean(lnS <= np.log(m) + ld[None, :], axis=0) for m in mu])
     P['share2'] = np.mean(lnS <= np.log(2), axis=0)
+    P['share_rm'] = chance(kicks(mode, seed, C, cfg, prm), np.log(mu)[:, None] + ld[None, :], cfg, prm)
     # (c)
     HN = np.asarray(cfg.hist_n, int)
     edges = np.arange(-10, 81) * 0.005; nb = edges.size - 1
@@ -623,6 +647,13 @@ def summarize(Ps, cfg, Tau):
     ms = [mean_sd(o['rate_drift'][:, m]) for m in range(nm)]
     o['rate_drift_m'] = np.array([v[0] for v in ms]); o['rate_drift_sd'] = np.array([v[1] for v in ms])
     o['rate2_m'], o['rate2_sd'] = mean_sd(o['rate2'])
+    # against chance: share / chance per cycle (lo, hi: smallest, largest seed); win_rm: per seed, mean
+    # share / mean chance over --rate-win (means first, so a cycle with a zero share still counts)
+    RM = np.stack([p['share_rm'] for p in Ps], 2)
+    div = lambda x, y: np.divide(x, y, out=np.full(np.shape(x), np.nan), where=y > 0)
+    o['share_rm_mean'] = RM.mean(2); o['vs_rm'] = div(o['share_drift_mean'], o['share_rm_mean'])
+    q = div(SD, RM); o['vs_rm_lo'] = q.min(2); o['vs_rm_hi'] = q.max(2)
+    o['win_rm'] = div(SD[:, Nr].mean(1), RM[:, Nr].mean(1)).T
     o['hist_N'] = p1['hist_N']; o['edges'] = p1['edges']
     H = sum(p['hist'] for p in Ps); HO = sum(p['hist_out'] for p in Ps)
     o['dens'] = H / (ns * o['n'] * 0.005)
@@ -746,6 +777,15 @@ def checks(A, cfg, Z, prm):
         ck(K, 'A10-fixed-points-' + mo, '%s: zero crossings of the frozen kick at y = row0, summed over %s: elliptic, '
            'hyperbolic, all sign changes' % (mo, seeds_text(a['seeds'][ok])), None,
            [a['n_ell'][ok].sum(), a['n_hyp'][ok].sum(), a['n_total'][ok].sum()], None, 'info', '', note)
+    for mo in MODES_ALL:
+        if mo not in A:
+            continue
+        a = A[mo]; j1 = one(a); v = a['win_rm'][:, j1]
+        ck(K, 'A10-chance-' + mo, '%s: share of rays with S_N <= %g S_drift(N) over the same share for independent '
+           'random matrices, cycles %d-%d: mean, smallest and largest seed' % (mo, a['mult'][j1], *a['rate_win']), None,
+           [v.mean(), v.min(), v.max()], None, 'info', '',
+           'near 1 is expected: a fresh kick every cycle has no memory' if mo == 'annealed' else
+           'a value away from 1 comes from repeating the same kick')
     return K
 
 
@@ -932,6 +972,36 @@ def fig_c(plt, A, cfg, prm):
     return f, head, np.column_stack(X)
 
 
+def one(a):
+    """index of the multiple 1 of S_drift (the first when 1 is not in --drift-mult)"""
+    j = np.flatnonzero(np.abs(a['mult'] - 1) < 1e-12)
+    return int(j[0]) if j.size else 0
+
+
+def fig_h(plt, A, cfg, prm):
+    """A10h: the share of A10c with S_N <= S_drift(N) divided by the same share by chance"""
+    md = [m for m in MODES_ALL if m in A]; a1 = A[md[0]]; w = a1['rate_win']; j1 = one(a1)
+    W = {m: A[m]['win_rm'][:, j1] for m in md}
+    ttl = 'Share with S_N <= %sS_drift(N) over chance: %s' % (
+        '' if a1['mult'][j1] == 1 else '%g ' % a1['mult'][j1], ', '.join('%.3g (%s)' % (W[m].mean(), m) for m in md))
+    sub = ('%s; title: cycles %d-%d; shading: min-max over seeds; chance: independent random matrices, same slopes\n'
+           '1 is expected for annealed (no memory, a check); away from 1 in the others: the repeated kick'
+           % (seeds_text(a1['seeds']), w[0], w[1]))
+    f, ax = _fig(plt, ttl, sub); ax.set_yscale('log')
+    ax.plot([0, a1['C']], [1, 1], '--', color=INK2, lw=1.2, label='chance')
+    head = ['cycle']; X = [a1['N']]
+    for mo in md:
+        a = A[mo]; col = MODE_COL[mo]
+        if not a['one_run']:
+            _spread(ax, a['N'], pos(a['vs_rm_lo'][j1]), pos(a['vs_rm_hi'][j1]), col, True)
+        ax.plot(a['N'], pos(a['vs_rm'][j1]), '-', color=col, lw=2, label=mo)
+        head += ['%s share' % mo, '%s share by chance' % mo, '%s ratio' % mo, '%s ratio min' % mo, '%s ratio max' % mo]
+        X += [a['share_drift_mean'][j1], a['share_rm_mean'][j1], a['vs_rm'][j1], a['vs_rm_lo'][j1], a['vs_rm_hi'][j1]]
+    ax.set_xlim(0, a1['C']); ax.set_xlabel('cycle N'); ax.set_ylabel('share of rays / share by chance')
+    ax.legend(loc='upper left')
+    return f, head, np.column_stack(X)
+
+
 def fig_d(plt, A, cfg, prm, mode):
     a = A[mode]; HN = a['hist_N']; e = a['edges']; cen = 0.5 * (e[:-1] + e[1:])
     sh = np.log(sdrift(HN, prm.Tau)) / HN
@@ -1095,6 +1165,7 @@ def figures(A, cfg, prm):
     L += [('A10e_class_shares', lambda: fig_e(plt, A, cfg, prm))]
     L += [('A10f_%s_class_map' % m, lambda m=m: fig_f(plt, A, cfg, prm, m)) for m in md]
     L += [('A10g_branch_chance_vs_free_flight', lambda: fig_g(plt, A, cfg, prm))]
+    L += [('A10h_below_free_flight_vs_chance', lambda: fig_h(plt, A, cfg, prm))]
     pre = [p for p in cfg.figs if p.startswith('A10')]
     if pre:
         L = [(n, fn) for n, fn in L if any(n.startswith(p) for p in pre)]
